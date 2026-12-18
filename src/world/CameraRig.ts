@@ -1,0 +1,339 @@
+import * as THREE from 'three';
+import { MeshBVH } from 'three-mesh-bvh';
+
+export interface FreeCamInfo {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  speed: number;
+}
+
+/**
+ * Smooth Coastal-World-style follow camera with gentle drag orbit,
+ * scroll zoom, automatic landmark focus framing, and a 6-DOF dev Free Camera.
+ */
+export class CameraRig {
+  public readonly camera: THREE.PerspectiveCamera;
+  private yaw = 0.34;
+  private pitch = 0.33;
+  private distance = 13.5;
+  private targetYaw = 0.34;
+  private targetPitch = 0.33;
+  private targetDistance = 13.5;
+  private clampedDistance = 13.5;
+
+  private readonly currentTarget = new THREE.Vector3();
+  private readonly desiredTarget = new THREE.Vector3();
+  private readonly focusPos = new THREE.Vector3();
+  private readonly focusOffset = new THREE.Vector3();
+  private isFocused = false;
+  private overviewMode = false;
+  private previewMode = false;
+  private freeCamMode = false;
+
+  private readonly freePos = new THREE.Vector3();
+  private readonly freeVel = new THREE.Vector3();
+  private freeYaw = 0;
+  private freePitch = 0;
+  private freeTargetYaw = 0;
+  private freeTargetPitch = 0;
+  private freeSpeed = 24;
+  private readonly freeKeys = new Set<string>();
+  private readonly freeForward = new THREE.Vector3();
+  private readonly freeRight = new THREE.Vector3();
+  private readonly freeMove = new THREE.Vector3();
+  private readonly worldUp = new THREE.Vector3(0, 1, 0);
+
+  private occluders: THREE.Mesh[] = [];
+  private readonly tmpCamDir = new THREE.Vector3();
+  private readonly tmpWorldRay = new THREE.Ray();
+  private readonly tmpLocalRay = new THREE.Ray();
+  private readonly tmpInvMat = new THREE.Matrix4();
+
+  private isDragging = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+  public dragDelta = 0;
+
+  constructor(aspect: number, domElement: HTMLElement) {
+    this.camera = new THREE.PerspectiveCamera(42, aspect, 0.3, 900);
+    this.attachEvents(domElement);
+  }
+
+  public setOccluders(meshes: THREE.Mesh[]): void {
+    this.occluders = meshes;
+  }
+
+  public get azimuth(): number {
+    return this.yaw;
+  }
+
+  public snapTo(target: THREE.Vector3): void {
+    this.currentTarget.copy(target);
+    this.desiredTarget.copy(target);
+    this.updateCameraTransform(1.0);
+  }
+
+  public setFocus(targetPos: THREE.Vector3, offset: [number, number, number]): void {
+    this.isFocused = true;
+    this.focusPos.copy(targetPos);
+    this.focusOffset.set(offset[0], offset[1], offset[2]);
+  }
+
+  public clearFocus(): void {
+    this.isFocused = false;
+  }
+
+  public get isFreeCam(): boolean {
+    return this.freeCamMode;
+  }
+
+  public getFreeCamInfo(): FreeCamInfo {
+    return {
+      active: this.freeCamMode,
+      x: this.camera.position.x,
+      y: this.camera.position.y,
+      z: this.camera.position.z,
+      speed: this.freeSpeed,
+    };
+  }
+
+  public setFreeCam(enabled: boolean): void {
+    if (enabled === this.freeCamMode) return;
+    this.freeCamMode = enabled;
+    this.freeKeys.clear();
+    this.freeVel.set(0, 0, 0);
+
+    if (enabled) {
+      this.freePos.copy(this.camera.position);
+      this.camera.getWorldDirection(this.tmpCamDir);
+      this.freePitch = Math.asin(THREE.MathUtils.clamp(this.tmpCamDir.y, -0.999, 0.999));
+      this.freeYaw = Math.atan2(-this.tmpCamDir.x, -this.tmpCamDir.z);
+      this.freeTargetYaw = this.freeYaw;
+      this.freeTargetPitch = this.freePitch;
+    }
+  }
+
+  public setOverviewMode(enabled: boolean): void {
+    this.overviewMode = enabled;
+    if (this.previewMode) return;
+    if (enabled) {
+      this.targetDistance = 42;
+      this.targetPitch = 0.78;
+    } else {
+      this.targetDistance = 18;
+      this.targetPitch = 0.54;
+    }
+  }
+
+  public setPreviewCamera(enabled: boolean, playerYaw?: number): void {
+    this.previewMode = enabled;
+    if (enabled) {
+      this.targetDistance = 4.6;
+      this.targetPitch = 0.22;
+      if (playerYaw !== undefined) {
+        this.targetYaw = playerYaw + 0.45;
+      }
+    } else {
+      this.setOverviewMode(this.overviewMode);
+    }
+  }
+
+  public update(playerPos: THREE.Vector3, dt: number): void {
+    const safeDt = Math.min(dt, 0.05);
+
+    if (this.freeCamMode) {
+      this.updateFreeCam(safeDt);
+      return;
+    }
+
+    const smooth = 1.0 - Math.exp(-7.5 * safeDt);
+    if (this.isFocused) {
+      this.desiredTarget.copy(this.focusPos).add(new THREE.Vector3(0, 2.2, 0));
+      this.currentTarget.lerp(this.desiredTarget, smooth);
+
+      const desiredCamPos = this.focusPos.clone().add(this.focusOffset);
+      this.camera.position.lerp(desiredCamPos, smooth);
+      this.camera.lookAt(this.currentTarget);
+      return;
+    }
+
+    this.yaw += (this.targetYaw - this.yaw) * smooth;
+    this.pitch += (this.targetPitch - this.pitch) * smooth;
+    this.distance += (this.targetDistance - this.distance) * smooth;
+
+    this.desiredTarget.set(playerPos.x, playerPos.y + (this.previewMode ? 1.0 : 1.45), playerPos.z);
+    this.currentTarget.lerp(this.desiredTarget, smooth);
+
+    // Spring-arm raycast (DoubleSide BVH) so camera never clips inside gates, roofs, or walls
+    let desiredDist = this.distance;
+    if (!this.overviewMode && this.occluders.length > 0) {
+      const horiz = Math.cos(this.pitch) * this.distance;
+      const vert = Math.sin(this.pitch) * this.distance;
+      this.tmpCamDir.set(
+        Math.sin(this.yaw) * horiz,
+        vert,
+        Math.cos(this.yaw) * horiz
+      ).normalize();
+
+      this.tmpWorldRay.set(this.currentTarget, this.tmpCamDir);
+      let minHitDist = this.distance;
+
+      for (const mesh of this.occluders) {
+        const bvh = (mesh.geometry as THREE.BufferGeometry & { boundsTree?: MeshBVH }).boundsTree;
+        if (!bvh) continue;
+        this.tmpInvMat.copy(mesh.matrixWorld).invert();
+        this.tmpLocalRay.copy(this.tmpWorldRay).applyMatrix4(this.tmpInvMat);
+        const hit = bvh.raycastFirst(this.tmpLocalRay, THREE.DoubleSide, 0.25, minHitDist);
+        if (hit && hit.distance < minHitDist) {
+          minHitDist = hit.distance;
+        }
+      }
+
+      if (minHitDist < this.distance) {
+        desiredDist = Math.max(2.0, minHitDist - 0.55);
+      }
+    }
+
+    // Pull in rapidly when occluded; glide back out smoothly when clear
+    const armRate = desiredDist < this.clampedDistance ? 18.0 : 5.5;
+    this.clampedDistance += (desiredDist - this.clampedDistance) * (1.0 - Math.exp(-armRate * dt));
+
+    this.updateCameraTransform(1.0);
+  }
+
+  private updateCameraTransform(_smooth: number): void {
+    const d = this.clampedDistance;
+    const horiz = Math.cos(this.pitch) * d;
+    const vert = Math.sin(this.pitch) * d;
+    this.camera.position.set(
+      this.currentTarget.x + Math.sin(this.yaw) * horiz,
+      this.currentTarget.y + vert,
+      this.currentTarget.z + Math.cos(this.yaw) * horiz
+    );
+    this.camera.lookAt(this.currentTarget);
+  }
+
+  private updateFreeCam(dt: number): void {
+    const rotSmooth = 1.0 - Math.exp(-20.0 * dt);
+    this.freeYaw += (this.freeTargetYaw - this.freeYaw) * rotSmooth;
+    this.freePitch += (this.freeTargetPitch - this.freePitch) * rotSmooth;
+
+    this.camera.rotation.set(this.freePitch, this.freeYaw, 0, 'YXZ');
+    this.camera.getWorldDirection(this.freeForward).normalize();
+    this.freeRight.crossVectors(this.freeForward, this.worldUp).normalize();
+
+    this.freeMove.set(0, 0, 0);
+    if (this.freeKeys.has('KeyW') || this.freeKeys.has('ArrowUp')) {
+      this.freeMove.add(this.freeForward);
+    }
+    if (this.freeKeys.has('KeyS') || this.freeKeys.has('ArrowDown')) {
+      this.freeMove.sub(this.freeForward);
+    }
+    if (this.freeKeys.has('KeyD') || this.freeKeys.has('ArrowRight')) {
+      this.freeMove.add(this.freeRight);
+    }
+    if (this.freeKeys.has('KeyA') || this.freeKeys.has('ArrowLeft')) {
+      this.freeMove.sub(this.freeRight);
+    }
+    if (this.freeKeys.has('Space') || this.freeKeys.has('KeyE')) {
+      this.freeMove.y += 1;
+    }
+    if (
+      this.freeKeys.has('KeyQ') ||
+      this.freeKeys.has('ControlLeft') ||
+      this.freeKeys.has('ControlRight')
+    ) {
+      this.freeMove.y -= 1;
+    }
+
+    const boost =
+      this.freeKeys.has('ShiftLeft') || this.freeKeys.has('ShiftRight') ? 2.8 : 1.0;
+
+    if (this.freeMove.lengthSq() > 0) {
+      this.freeMove.normalize().multiplyScalar(this.freeSpeed * boost);
+    }
+
+    const moveSmooth = 1.0 - Math.exp(-12.0 * dt);
+    this.freeVel.lerp(this.freeMove, moveSmooth);
+    this.freePos.addScaledVector(this.freeVel, dt);
+    this.freePos.y = THREE.MathUtils.clamp(this.freePos.y, -4, 240);
+
+    this.camera.position.copy(this.freePos);
+  }
+
+  private attachEvents(el: HTMLElement): void {
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button === 0 || e.button === 2) {
+        this.isDragging = true;
+        this.lastPointerX = e.clientX;
+        this.lastPointerY = e.clientY;
+        this.dragDelta = 0;
+      }
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!this.isDragging) return;
+      if (!this.freeCamMode && this.isFocused) return;
+      const dx = e.clientX - this.lastPointerX;
+      const dy = e.clientY - this.lastPointerY;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      this.dragDelta += Math.hypot(dx, dy);
+
+      if (this.freeCamMode) {
+        this.freeTargetYaw -= dx * 0.0045;
+        this.freeTargetPitch = THREE.MathUtils.clamp(
+          this.freeTargetPitch - dy * 0.0045,
+          -1.48,
+          1.48
+        );
+      } else {
+        this.targetYaw -= dx * 0.0055;
+        this.targetPitch = THREE.MathUtils.clamp(this.targetPitch + dy * 0.004, 0.25, 1.15);
+      }
+    });
+
+    window.addEventListener('pointerup', () => {
+      this.isDragging = false;
+    });
+
+    el.addEventListener(
+      'wheel',
+      (e) => {
+        if (this.freeCamMode) {
+          e.preventDefault();
+          const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+          this.freeSpeed = THREE.MathUtils.clamp(this.freeSpeed * factor, 2, 120);
+          return;
+        }
+        if (this.isFocused) return;
+        e.preventDefault();
+        const minD = this.previewMode ? 2.4 : 10;
+        this.targetDistance = THREE.MathUtils.clamp(this.targetDistance + e.deltaY * 0.018, minD, 48);
+      },
+      { passive: false }
+    );
+
+    window.addEventListener('keydown', (e) => {
+      if (!this.freeCamMode) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      this.freeKeys.add(e.code);
+      if (e.code === 'Space' || e.code.startsWith('Arrow')) {
+        e.preventDefault();
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      this.freeKeys.delete(e.code);
+    });
+
+    window.addEventListener('blur', () => {
+      this.isDragging = false;
+      this.freeKeys.clear();
+    });
+  }
+}

@@ -1,0 +1,500 @@
+import * as THREE from 'three';
+import { MeshBVH } from 'three-mesh-bvh';
+
+export type AnimState = string;
+
+const CORE_CLIPS = ['Idle', 'IdleLook', 'Walk', 'Run', 'Jump', 'JumpRun', 'Emote'];
+
+export interface PreviewInfo {
+  active: boolean;
+  clip: string;
+  time: number;
+  duration: number;
+  paused: boolean;
+  speed: number;
+}
+
+export class PlayerController {
+  public readonly group = new THREE.Group();
+  public readonly position = new THREE.Vector3();
+  private readonly mixer: THREE.AnimationMixer;
+  private readonly actions = new Map<string, THREE.AnimationAction>();
+  private readonly clipOrder: string[] = [];
+  private currentAnim: string = 'Idle';
+  private idleTimer = 0;
+
+  // Dev animation preview state
+  private previewMode = false;
+  private previewClip = 'Idle';
+  private previewPaused = false;
+  private previewSpeed = 1.0;
+
+  private readonly keys = new Set<string>();
+  private virtualMove = new THREE.Vector2(0, 0);
+  private virtualRun = false;
+
+  private clickTarget: THREE.Vector3 | null = null;
+  private readonly clickMarker: THREE.Mesh;
+  private clickMarkerLife = 0;
+
+  private yaw = 0;
+  private currentSpeed = 0;
+  private sprintLean = 0;
+  private readonly lastMoveDir = new THREE.Vector3(0, 0, 1);
+  private verticalVel = 0;
+  private isGrounded = true;
+  private jumpLockTimer = 0;
+  private emoteLockTimer = 0;
+  private inputPaused = false;
+
+  private readonly walkBvh: MeshBVH;
+  private readonly obsBvh: MeshBVH;
+  private readonly waterLevel: number;
+  private readonly radius = 0.38;
+  private readonly walkSpeed = 1.48;
+  private readonly runSpeed = 5.80;
+  private readonly baseWalkStrideSpeed = 1.428;
+  private readonly baseRunStrideSpeed = 2.7619;
+
+  private readonly tmpRay = new THREE.Ray();
+  private readonly tmpVec = new THREE.Vector3();
+  private readonly tmpClosest = new THREE.Vector3();
+  private readonly tmpSphere = new THREE.Sphere();
+
+  constructor(
+    samuraiScene: THREE.Object3D,
+    animations: THREE.AnimationClip[],
+    walkBvh: MeshBVH,
+    obsBvh: MeshBVH,
+    spawnPos: [number, number, number],
+    spawnYaw: number,
+    waterLevel: number,
+    scene: THREE.Scene
+  ) {
+    this.walkBvh = walkBvh;
+    this.obsBvh = obsBvh;
+    this.waterLevel = waterLevel;
+    this.yaw = spawnYaw;
+
+    samuraiScene.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+      }
+    });
+
+    this.group.add(samuraiScene);
+    this.position.set(spawnPos[0], spawnPos[2] !== undefined ? spawnPos[1] : 1.0, spawnPos[2]);
+    this.group.position.copy(this.position);
+    scene.add(this.group);
+
+    // Click-to-move ground ripple ring
+    const ringGeo = new THREE.RingGeometry(0.38, 0.54, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.0,
+    });
+    this.clickMarker = new THREE.Mesh(ringGeo, ringMat);
+    scene.add(this.clickMarker);
+
+    this.mixer = new THREE.AnimationMixer(samuraiScene);
+    const seenNames: string[] = [];
+    for (const clip of animations) {
+      const name = clip.name;
+      seenNames.push(name);
+      const act = this.mixer.clipAction(clip);
+      if (name === 'Jump' || name === 'JumpRun' || name === 'Emote' || name === 'IdleLook') {
+        act.setLoop(THREE.LoopOnce, 1);
+        act.clampWhenFinished = true;
+      } else {
+        act.setLoop(THREE.LoopRepeat, Infinity);
+      }
+      this.actions.set(name, act);
+    }
+
+    const coreSet = new Set(CORE_CLIPS);
+    const coreSorted = CORE_CLIPS.filter((c) => this.actions.has(c));
+    const extraSorted = seenNames.filter((n) => !coreSet.has(n)).sort((a, b) => a.localeCompare(b));
+    this.clipOrder.push(...coreSorted, ...extraSorted);
+
+    this.mixer.addEventListener('finished', (e) => {
+      if (!this.previewMode && e.action === this.actions.get('IdleLook')) {
+        this.transitionTo('Idle', 0.35);
+      }
+    });
+
+    this.transitionTo('Idle', 0.0);
+    this.snapToGround();
+    this.attachKeyboard();
+  }
+
+  public getClipNames(): string[] {
+    return this.clipOrder;
+  }
+
+  public getClipDuration(name: string): number {
+    return this.actions.get(name)?.getClip().duration ?? 0;
+  }
+
+  public startPreview(clipName: string): void {
+    const act = this.actions.get(clipName);
+    if (!act) return;
+    this.previewMode = true;
+    this.previewClip = clipName;
+    this.clickTarget = null;
+    this.idleTimer = 0;
+
+    // Loop continuously while previewing in dev mode
+    act.setLoop(THREE.LoopRepeat, Infinity);
+    act.clampWhenFinished = false;
+
+    const prevAct = this.actions.get(this.currentAnim);
+    this.currentAnim = clipName;
+    act.reset().setEffectiveTimeScale(this.previewPaused ? 0 : this.previewSpeed).setEffectiveWeight(1).play();
+    if (prevAct && prevAct !== act) {
+      prevAct.crossFadeTo(act, 0.16, true);
+    }
+  }
+
+  public stopPreview(): void {
+    if (!this.previewMode) return;
+    this.previewMode = false;
+    this.previewPaused = false;
+    this.previewSpeed = 1.0;
+
+    // Restore LoopOnce rules on one-shot gameplay clips
+    for (const oneShot of ['Jump', 'JumpRun', 'Emote', 'IdleLook']) {
+      const act = this.actions.get(oneShot);
+      if (act) {
+        act.setLoop(THREE.LoopOnce, 1);
+        act.clampWhenFinished = true;
+        act.setEffectiveTimeScale(1);
+      }
+    }
+    this.transitionTo('Idle', 0.25);
+  }
+
+  public setPreviewPaused(paused: boolean): void {
+    this.previewPaused = paused;
+    const act = this.actions.get(this.previewClip);
+    if (act && this.previewMode) {
+      act.setEffectiveTimeScale(paused ? 0 : this.previewSpeed);
+    }
+  }
+
+  public setPreviewSpeed(speed: number): void {
+    this.previewSpeed = speed;
+    const act = this.actions.get(this.previewClip);
+    if (act && this.previewMode && !this.previewPaused) {
+      act.setEffectiveTimeScale(speed);
+    }
+  }
+
+  public scrubPreview(ratio: number): void {
+    if (!this.previewMode) return;
+    const act = this.actions.get(this.previewClip);
+    if (!act) return;
+    const dur = Math.max(act.getClip().duration, 0.001);
+    act.time = THREE.MathUtils.clamp(ratio, 0, 1) * dur;
+    this.mixer.update(0);
+  }
+
+  public getPreviewInfo(): PreviewInfo {
+    const act = this.actions.get(this.previewClip);
+    const dur = act ? act.getClip().duration : 0;
+    const t = act ? (dur > 0 ? act.time % dur : 0) : 0;
+    return {
+      active: this.previewMode,
+      clip: this.previewClip,
+      time: t,
+      duration: dur,
+      paused: this.previewPaused,
+      speed: this.previewSpeed,
+    };
+  }
+
+  public setVirtualInput(x: number, y: number, running: boolean): void {
+    this.virtualMove.set(x, y);
+    this.virtualRun = running;
+    if (Math.hypot(x, y) > 0.1) {
+      this.clickTarget = null;
+    }
+  }
+
+  public setClickTarget(worldPoint: THREE.Vector3): void {
+    this.clickTarget = worldPoint.clone();
+    this.clickMarker.position.set(worldPoint.x, worldPoint.y + 0.08, worldPoint.z);
+    this.clickMarkerLife = 0.85;
+  }
+
+  public setInputPaused(paused: boolean): void {
+    this.inputPaused = paused;
+    if (paused) {
+      this.keys.clear();
+      this.clickTarget = null;
+    }
+  }
+
+  public triggerJump(): void {
+    if (this.inputPaused || this.previewMode) return;
+    if (!this.isGrounded || this.jumpLockTimer > 0) return;
+    this.isGrounded = false;
+    this.verticalVel = 7.4;
+    this.jumpLockTimer = 0.72;
+    this.emoteLockTimer = 0;
+    const isMoving = this.keys.size > 0 || this.clickTarget !== null || this.virtualMove.length() > 0.1;
+    this.transitionTo(isMoving && this.actions.has('JumpRun') ? 'JumpRun' : 'Jump', 0.12);
+  }
+
+  public triggerEmote(): void {
+    if (this.inputPaused || this.previewMode) return;
+    if (!this.isGrounded || this.emoteLockTimer > 0) return;
+    if (this.actions.has('Emote')) {
+      this.emoteLockTimer = 1.4;
+      this.clickTarget = null;
+      this.transitionTo('Emote', 0.18);
+    }
+  }
+
+  public teleportTo(pos: [number, number, number]): void {
+    this.clickTarget = null;
+    this.currentSpeed = 0;
+    this.sprintLean = 0;
+    this.verticalVel = 0;
+    this.isGrounded = true;
+    this.position.set(pos[0], pos[1] + 1.5, pos[2]);
+    this.snapToGround();
+    this.group.position.copy(this.position);
+  }
+
+  public update(dt: number, cameraAzimuth: number, paused: boolean): void {
+    const safeDt = Math.min(dt, 0.05);
+
+    if (this.previewMode) {
+      this.mixer.update(safeDt);
+      this.group.position.copy(this.position);
+      this.group.rotation.y = this.yaw;
+      return;
+    }
+
+    if (this.clickMarkerLife > 0) {
+      this.clickMarkerLife = Math.max(0, this.clickMarkerLife - safeDt);
+      const t = 1 - this.clickMarkerLife / 0.85;
+      this.clickMarker.scale.setScalar(0.7 + t * 1.1);
+      (this.clickMarker.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
+    }
+
+    if (this.jumpLockTimer > 0) this.jumpLockTimer -= safeDt;
+    if (this.emoteLockTimer > 0) this.emoteLockTimer -= safeDt;
+
+    let moveX = 0;
+    let moveZ = 0;
+    let wantRun = this.virtualRun || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+
+    if (!paused) {
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveZ -= 1;
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveZ += 1;
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
+
+      if (this.virtualMove.lengthSq() > 0.01) {
+        moveX += this.virtualMove.x;
+        moveZ += this.virtualMove.y;
+      }
+    }
+
+    const dir = new THREE.Vector3();
+    if (Math.hypot(moveX, moveZ) > 0.05) {
+      this.clickTarget = null;
+      this.emoteLockTimer = 0;
+      const inputAngle = Math.atan2(moveX, moveZ);
+      const worldAngle = inputAngle + cameraAzimuth;
+      dir.set(Math.sin(worldAngle), 0, Math.cos(worldAngle)).normalize();
+    } else if (!paused && this.clickTarget) {
+      const dx = this.clickTarget.x - this.position.x;
+      const dz = this.clickTarget.z - this.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.55) {
+        this.clickTarget = null;
+      } else {
+        dir.set(dx / dist, 0, dz / dist);
+        if (dist > 11) wantRun = true;
+      }
+    }
+
+    const moving = dir.lengthSq() > 0.01;
+    const prevX = this.position.x;
+    const prevZ = this.position.z;
+
+    if (moving) {
+      this.lastMoveDir.copy(dir);
+    }
+
+    const targetSpeed = moving ? (wantRun ? this.runSpeed : this.walkSpeed) : 0;
+    const accelRate = targetSpeed > this.currentSpeed ? 9.5 : 14.0;
+    this.currentSpeed += (targetSpeed - this.currentSpeed) * (1.0 - Math.exp(-accelRate * safeDt));
+    if (!moving && this.currentSpeed < 0.05) {
+      this.currentSpeed = 0;
+    }
+
+    if (this.currentSpeed > 0.05) {
+      const moveVec = moving ? dir : this.lastMoveDir;
+      const nextX = this.position.x + moveVec.x * this.currentSpeed * safeDt;
+      const nextZ = this.position.z + moveVec.z * this.currentSpeed * safeDt;
+
+      // Probe terrain height ahead so player stays on walkable land (doesn't walk off cliffs into ocean)
+      const groundAhead = this.sampleGroundHeight(nextX, this.position.y + 2.2, nextZ);
+      if (groundAhead !== null && groundAhead > this.waterLevel + 0.15) {
+        this.position.x = nextX;
+        this.position.z = nextZ;
+      } else {
+        this.clickTarget = null;
+        this.currentSpeed = 0;
+      }
+
+      this.resolveObstacles();
+
+      if (moving) {
+        const targetYaw = Math.atan2(dir.x, dir.z);
+        let diff = targetYaw - this.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.yaw += diff * (1.0 - Math.exp(-12.0 * safeDt));
+      }
+    }
+
+    const actualMoveDist = Math.hypot(this.position.x - prevX, this.position.z - prevZ);
+    const actualSpeed = safeDt > 1e-5 ? actualMoveDist / safeDt : 0;
+
+    // Vertical physics + ramp/bridge snapping
+    const groundY = this.sampleGroundHeight(this.position.x, this.position.y + 2.5, this.position.z);
+    if (!this.isGrounded) {
+      this.verticalVel -= 20.0 * safeDt;
+      this.position.y += this.verticalVel * safeDt;
+      if (groundY !== null && this.position.y <= groundY) {
+        this.position.y = groundY;
+        this.verticalVel = 0;
+        this.isGrounded = true;
+      }
+    } else if (groundY !== null) {
+      const diffY = groundY - this.position.y;
+      if (Math.abs(diffY) < 1.6) {
+        this.position.y = THREE.MathUtils.lerp(this.position.y, groundY, 1.0 - Math.exp(-18.0 * safeDt));
+      } else if (diffY < -1.6) {
+        this.isGrounded = false;
+        this.verticalVel = 0;
+      }
+    }
+
+    // Animation state machine with smooth Walk<->Run blending & dignified upright sprint posture
+    const targetLean = 0.0;
+    this.sprintLean += (targetLean - this.sprintLean) * (1.0 - Math.exp(-8.0 * safeDt));
+
+    if (this.isGrounded && this.jumpLockTimer <= 0 && this.emoteLockTimer <= 0) {
+      if (actualSpeed > 0.14) {
+        this.idleTimer = 0;
+        const nextState = actualSpeed > 2.15 || (wantRun && moving) ? 'Run' : 'Walk';
+        this.transitionTo(nextState, 0.22);
+        const activeAct = this.actions.get(nextState);
+        if (activeAct) {
+          if (nextState === 'Run') {
+            activeAct.setEffectiveTimeScale(THREE.MathUtils.clamp(actualSpeed / this.baseRunStrideSpeed, 0.75, 1.52));
+          } else {
+            activeAct.setEffectiveTimeScale(THREE.MathUtils.clamp(actualSpeed / this.baseWalkStrideSpeed, 0.4, 1.35));
+          }
+        }
+      } else {
+        this.idleTimer += safeDt;
+        if (this.idleTimer > 5.5 && this.actions.has('IdleLook') && this.currentAnim === 'Idle') {
+          this.idleTimer = 0;
+          this.transitionTo('IdleLook', 0.35);
+        } else if (this.currentAnim !== 'IdleLook') {
+          this.transitionTo('Idle', 0.24);
+        }
+      }
+    }
+
+    this.mixer.update(safeDt);
+    this.group.position.copy(this.position);
+    this.group.rotation.set(this.sprintLean, this.yaw, 0, 'YXZ');
+  }
+
+  private transitionTo(next: AnimState, fadeDuration: number): void {
+    const nextAct = this.actions.get(next) || this.actions.get('Idle');
+    if (!nextAct) return;
+    if (this.currentAnim === next && nextAct.isRunning()) return;
+
+    const prevAct = this.actions.get(this.currentAnim);
+    this.currentAnim = next;
+    nextAct.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
+    if (prevAct && prevAct !== nextAct) {
+      prevAct.crossFadeTo(nextAct, fadeDuration, true);
+    }
+  }
+
+  private snapToGround(): void {
+    const g = this.sampleGroundHeight(this.position.x, this.position.y + 8.0, this.position.z);
+    if (g !== null) {
+      this.position.y = g;
+    }
+  }
+
+  private sampleGroundHeight(x: number, fromY: number, z: number): number | null {
+    this.tmpRay.origin.set(x, fromY, z);
+    this.tmpRay.direction.set(0, -1, 0);
+    const hit = this.walkBvh.raycastFirst(this.tmpRay, THREE.DoubleSide, 0, 22);
+    return hit ? hit.point.y : null;
+  }
+
+  private resolveObstacles(): void {
+    const checkY = this.position.y + 0.65;
+    this.tmpSphere.center.set(this.position.x, checkY, this.position.z);
+    this.tmpSphere.radius = this.radius;
+
+    this.obsBvh.shapecast({
+      intersectsBounds: (box) => box.intersectsSphere(this.tmpSphere),
+      intersectsTriangle: (tri) => {
+        tri.closestPointToPoint(this.tmpSphere.center, this.tmpClosest);
+        const dist3D = this.tmpSphere.center.distanceTo(this.tmpClosest);
+        if (dist3D >= this.radius) return;
+
+        this.tmpVec.subVectors(this.tmpSphere.center, this.tmpClosest);
+        // Ignore overhead ceilings or floor lips whose normal is mostly vertical
+        if (Math.abs(this.tmpVec.y) > this.radius * 0.72) return;
+
+        this.tmpVec.y = 0;
+        const horizLen = this.tmpVec.length();
+        if (horizLen > 1e-4) {
+          const push = this.radius - dist3D;
+          this.position.x += (this.tmpVec.x / horizLen) * push;
+          this.position.z += (this.tmpVec.z / horizLen) * push;
+          this.tmpSphere.center.x = this.position.x;
+          this.tmpSphere.center.z = this.position.z;
+        }
+      },
+    });
+  }
+
+  private attachKeyboard(): void {
+    window.addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (this.inputPaused) return;
+      this.keys.add(e.code);
+      if (e.code === 'Space') {
+        e.preventDefault();
+        this.triggerJump();
+      } else if (e.code === 'KeyF') {
+        this.triggerEmote();
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.code);
+    });
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+    });
+  }
+}

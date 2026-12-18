@@ -1,0 +1,165 @@
+{
+  "spawn": {
+    "position": [
+      0.0,
+      0.65,
+      104.27
+    ],
+    "rotationY": 3.141592653589793
+  },
+  "waterLevel": -1.35,
+  "landmarks": [
+    {
+      "id": "harbor_pier",
+      "title": "Sunken Torii Sanctuary",
+      "zone": "Spirit-Gate Cove",
+      "subtitle": "Moonstone Dais & South Approach",
+      "description": "Awaken upon the mossy Moonstone Dais cradled by coastal basalt sea-stacks, drifting spirit wisps, and crimson Torii gates guarding the South Sea Gate.",
+      "position": [
+        0.0,
+        0.55,
+        100.77
+      ],
+      "bubbleHeight": 5.2,
+      "radius": 9.0,
+      "cameraOffset": [
+        14,
+        10,
+        16
+      ]
+    },
+    {
+      "id": "iron_forge",
+      "title": "South-West Blacksmith",
+      "zone": "Craft Quarter",
+      "subtitle": "Anvil & Timber Lane",
+      "description": "Just inside the South-West wall, ironworkers and stone masons keep the city gates and tools forged.",
+      "position": [
+        -26.15,
+        0.0,
+        59.46
+      ],
+      "bubbleHeight": 8.2,
+      "radius": 9.0,
+      "cameraOffset": [
+        15,
+        11,
+        16
+      ]
+    },
+    {
+      "id": "spice_market",
+      "title": "South-East Bazaar",
+      "zone": "Merchant District",
+      "subtitle": "Market Square & Gazebo",
+      "description": "Open-air market stalls and a shady resting pavilion sit beside the main avenue in the south-eastern quarter.",
+      "position": [
+        28.79,
+        0.0,
+        24.51
+      ],
+      "bubbleHeight": 7.5,
+      "radius": 9.5,
+      "cameraOffset": [
+        16,
+        12,
+        17
+      ]
+    },
+    {
+      "id": "grand_market",
+      "title": "North Grand Market",
+      "zone": "Central Boulevard",
+      "subtitle": "Archway & Tea Shops",
+      "description": "At the crossroads beyond the crimson Paifang archways, merchants gather along the wide northern avenue.",
+      "position": [
+        -14.96,
+        0.0,
+        -28.41
+      ],
+      "bubbleHeight": 8.8,
+      "radius": 9.5,
+      "cameraOffset": [
+        16,
+        12,
+        17
+      ]
+    },
+    {
+      "id": "grand_pagoda",
+      "title": "Three-Tier Pagoda (Lou)",
+      "zone": "North-East Citadel",
+      "subtitle": "Tallest Landmark (20m)",
+      "description": "Rising three stories above the north-eastern courtyard, the grand pagoda commands views across all four city walls and the sea.",
+      "position": [
+        32.94,
+        0.0,
+        -28.66
+      ],
+      "bubbleHeight": 21.4,
+      "radius": 10.5,
+      "cameraOffset": [
+        21,
+        17,
+        23
+      ]
+    },
+    {
+      "id": "sun_temple",
+      "title": "East Courtyard Temple",
+      "zone": "North-East Citadel",
+      "subtitle": "Sanctuary & Bamboo Garden",
+      "description": "Tucked beside the North-East watchtower and pagoda, this walled temple courtyard offers serene shade.",
+      "position": [
+        33.06,
+        0.0,
+        -50.66
+      ],
+      "bubbleHeight": 8.2,
+      "radius": 9.5,
+      "cameraOffset": [
+        16,
+        12,
+        17
+      ]
+    },
+    {
+      "id": "pond_temple",
+      "title": "Lotus Pond Temple",
+      "zone": "North-West Citadel",
+      "subtitle": "Reflecting Water Courtyard",
+      "description": "An ancient sanctuary in the north-west corner featuring a calm stone reflecting pool and manicured garden.",
+      "position": [
+        -55.06,
+        0.0,
+        -50.54
+      ],
+      "bubbleHeight": 8.2,
+      "radius": 9.5,
+      "cameraOffset": [
+        16,
+        12,
+        17
+      ]
+    },
+    {
+      "id": "islet_shrine",
+      "title": "East Ocean Shrine Islet",
+      "zone": "Outer Islet",
+      "subtitle": "Beyond the East Gate Bridge",
+      "description": "Exit through the East Gate and cross the red arched bridge over turquoise swells to reach the outer blossom shrine.",
+      "position": [
+        121.04,
+        1.25,
+        -13.2
+      ],
+      "bubbleHeight": 10.5,
+      "radius": 8.0,
+      "cameraOffset": [
+        15,
+        11,
+        15
+      ]
+    }
+  ]
+}
