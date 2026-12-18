@@ -119,8 +119,8 @@ export class CameraRig {
     this.overviewMode = enabled;
     if (this.previewMode) return;
     if (enabled) {
-      this.targetDistance = 42;
-      this.targetPitch = 0.78;
+      this.targetDistance = 66;
+      this.targetPitch = 0.56;
     } else {
       this.targetDistance = 18;
       this.targetPitch = 0.54;
@@ -313,7 +313,7 @@ export class CameraRig {
         if (this.isFocused) return;
         e.preventDefault();
         const minD = this.previewMode ? 2.4 : 10;
-        this.targetDistance = THREE.MathUtils.clamp(this.targetDistance + e.deltaY * 0.018, minD, 48);
+        this.targetDistance = THREE.MathUtils.clamp(this.targetDistance + e.deltaY * 0.022, minD, 95);
       },
       { passive: false }
     );

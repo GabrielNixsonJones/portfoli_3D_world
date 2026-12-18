@@ -28,6 +28,12 @@ const hud = new HudAndModal(hudLayer, WORLD_MANIFEST.landmarks, {
   onToggleFreeCam: (enabled) => {
     world.setFreeCamMode(enabled);
   },
+  onSetTimeOfDay: (hour) => {
+    world.setTimeOfDay(hour);
+  },
+  onToggleAutoCycleTime: (enabled) => {
+    world.setAutoCycleTime(enabled);
+  },
   onEmote: () => {
     world.playerController?.triggerEmote();
   },
@@ -90,6 +96,8 @@ const markers = new MarkersOverlay(markersLayer, WORLD_MANIFEST.landmarks, (lm) 
   world.inspectLandmark(lm);
 });
 
+hud.setTimeDisplay(world.getTimeOfDay(), world.getAutoCycleTime());
+
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && isModalOpen) {
     isModalOpen = false;
@@ -112,6 +120,9 @@ function uiLoop(): void {
   }
   if (freeCam.active) {
     hud.updateFreeCam(freeCam);
+  }
+  if (world.getAutoCycleTime()) {
+    hud.setTimeDisplay(world.getTimeOfDay(), true);
   }
   hud.updateMinimap(latestPlayerPos, discovered);
 }

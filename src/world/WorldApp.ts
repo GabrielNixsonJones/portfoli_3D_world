@@ -7,6 +7,7 @@ import { OceanSystem } from './OceanSystem';
 import { CameraRig, FreeCamInfo } from './CameraRig';
 import { AmbientLife } from './AmbientLife';
 import { PlayerController } from './PlayerController';
+import { normalizeHour, parseDefaultTimeOfDay, sampleAtmosphere } from './dayNightCycle';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
@@ -32,6 +33,17 @@ export class WorldApp {
   private inspectedLandmark: LandmarkDef | null = null;
   private freeCamMode = false;
 
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly keyLight: THREE.DirectionalLight;
+  private readonly rimLight: THREE.DirectionalLight;
+  private readonly villageGlows: { light: THREE.PointLight; baseIntensity: number }[] = [];
+  private readonly shojiMats: THREE.MeshStandardMaterial[] = [];
+  private readonly lanternMats: THREE.MeshStandardMaterial[] = [];
+  private readonly sakuraMats: THREE.MeshStandardMaterial[] = [];
+  private readonly waterfallMats: THREE.MeshStandardMaterial[] = [];
+  private timeOfDay = parseDefaultTimeOfDay(import.meta.env.VITE_DEFAULT_TIME_OF_DAY);
+  private autoCycleTime = false;
+
   private readonly callbacks: WorldCallbacks;
 
   constructor(canvas: HTMLCanvasElement, callbacks: WorldCallbacks) {
@@ -50,43 +62,47 @@ export class WorldApp {
     this.renderer.toneMappingExposure = 1.12;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#bce5f7');
-    this.scene.fog = new THREE.Fog('#bce5f7', 135, 320);
+    this.scene.background = new THREE.Color('#13294b');
+    this.scene.fog = new THREE.Fog('#193660', 120, 340);
 
     this.cameraRig = new CameraRig(window.innerWidth / window.innerHeight, canvas);
 
-    // Coastal World warm daylight lighting
-    const hemi = new THREE.HemisphereLight('#dff6ff', '#e8c48d', 1.15);
-    this.scene.add(hemi);
+    // Dynamic Day-Night Cycle lighting + warm village hearth glow
+    this.hemiLight = new THREE.HemisphereLight('#85b6ff', '#1b2b46', 1.05);
+    this.scene.add(this.hemiLight);
 
-    const sunDir = new THREE.Vector3(65, 88, 48);
-    const sun = new THREE.DirectionalLight('#fff5de', 2.4);
-    sun.position.copy(sunDir);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.near = 10;
-    sun.shadow.camera.far = 260;
-    sun.shadow.camera.left = -125;
-    sun.shadow.camera.right = 148;
-    sun.shadow.camera.top = 125;
-    sun.shadow.camera.bottom = -125;
-    sun.shadow.bias = -0.0005;
-    this.scene.add(sun);
+    const moonDir = new THREE.Vector3(-85, 112, -135);
+    this.keyLight = new THREE.DirectionalLight('#fff2d6', 2.25);
+    this.keyLight.position.copy(moonDir);
+    this.keyLight.castShadow = true;
+    this.keyLight.shadow.mapSize.set(2048, 2048);
+    this.keyLight.shadow.camera.near = 20;
+    this.keyLight.shadow.camera.far = 310;
+    this.keyLight.shadow.camera.left = -105;
+    this.keyLight.shadow.camera.right = 105;
+    this.keyLight.shadow.camera.top = 105;
+    this.keyLight.shadow.camera.bottom = -105;
+    this.keyLight.shadow.bias = -0.0005;
+    this.scene.add(this.keyLight);
 
-    // Mystical spawn sanctuary atmosphere lights aligned with scaled South Sea Gate cove
-    const jadeRim = new THREE.PointLight('#4ef5dc', 8.5, 24, 1.5);
-    jadeRim.position.set(0, 3.2, 108.07);
-    this.scene.add(jadeRim);
+    this.rimLight = new THREE.DirectionalLight('#62a8ff', 0.55);
+    this.rimLight.position.set(85, 45, 95);
+    this.scene.add(this.rimLight);
 
-    const toriiGlowA = new THREE.PointLight('#ffae52', 6.5, 20, 1.5);
-    toriiGlowA.position.set(0, 2.8, 98.27);
-    this.scene.add(toriiGlowA);
+    const addGlow = (col: string, intensity: number, dist: number, x: number, y: number, z: number) => {
+      const pt = new THREE.PointLight(col, intensity, dist, 1.5);
+      pt.position.set(x, y, z);
+      this.scene.add(pt);
+      this.villageGlows.push({ light: pt, baseIntensity: intensity });
+    };
+    addGlow('#4ef5dc', 8.5, 22, 0, 3.0, 78);      // Moonstone Pier Dais
+    addGlow('#ffae52', 7.5, 26, 0, 3.8, 68.5);    // Pier Torii
+    addGlow('#ffb660', 8.0, 32, 0, 5.5, 34.0);    // Lower Market Square
+    addGlow('#ffb660', 8.0, 34, 0, 10.5, -4.0);   // Mid Village Terrace
+    addGlow('#58e6ff', 7.5, 28, 30.5, 5.0, 14.0); // Waterfall Lagoon Mist Glow
+    addGlow('#ffd184', 9.0, 38, 0, 19.5, -40.0);  // Summit Sanctuary Keep
 
-    const toriiGlowB = new THREE.PointLight('#ffae52', 5.0, 18, 1.5);
-    toriiGlowB.position.set(0, 2.6, 87.77);
-    this.scene.add(toriiGlowB);
-
-    this.ocean = new OceanSystem(WORLD_MANIFEST.waterLevel, sunDir);
+    this.ocean = new OceanSystem(WORLD_MANIFEST.waterLevel, moonDir);
     this.scene.add(this.ocean.mesh);
 
     this.ambient = new AmbientLife(
@@ -94,6 +110,7 @@ export class WorldApp {
       WORLD_MANIFEST.spawn.position
     );
     this.scene.add(this.ambient.group);
+    this.applyAtmosphere(this.timeOfDay);
 
     this.bindEvents(canvas);
     void this.loadAssets();
@@ -149,6 +166,62 @@ export class WorldApp {
     return this.cameraRig.getFreeCamInfo();
   }
 
+  public getTimeOfDay(): number {
+    return this.timeOfDay;
+  }
+
+  public setTimeOfDay(hour: number): void {
+    this.timeOfDay = normalizeHour(hour);
+    this.applyAtmosphere(this.timeOfDay);
+  }
+
+  public setAutoCycleTime(enabled: boolean): void {
+    this.autoCycleTime = enabled;
+  }
+
+  public getAutoCycleTime(): boolean {
+    return this.autoCycleTime;
+  }
+
+  private applyAtmosphere(hour: number): void {
+    const atmo = sampleAtmosphere(hour);
+    this.scene.background = atmo.fogColor.clone();
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.color.copy(atmo.fogColor);
+    }
+
+    this.hemiLight.color.copy(atmo.hemiSky);
+    this.hemiLight.groundColor.copy(atmo.hemiGround);
+    this.hemiLight.intensity = atmo.hemiIntensity;
+
+    this.keyLight.color.copy(atmo.keyLightColor);
+    this.keyLight.intensity = atmo.keyLightIntensity;
+    this.keyLight.position.copy(atmo.keyLightPos);
+
+    this.rimLight.color.copy(atmo.rimLightColor);
+    this.rimLight.intensity = atmo.rimLightIntensity;
+
+    this.ocean.applyAtmosphere(atmo);
+    this.ambient.applyAtmosphere(atmo);
+
+    const glowWeight = atmo.nightFactor;
+    for (const item of this.villageGlows) {
+      item.light.intensity = item.baseIntensity * glowWeight;
+    }
+    for (const m of this.shojiMats) {
+      m.emissiveIntensity = 0.08 + 1.42 * glowWeight;
+    }
+    for (const m of this.lanternMats) {
+      m.emissiveIntensity = 0.14 + 1.86 * glowWeight;
+    }
+    for (const m of this.sakuraMats) {
+      m.emissiveIntensity = 0.05 + 0.13 * glowWeight;
+    }
+    for (const m of this.waterfallMats) {
+      m.emissiveIntensity = 0.12 + 0.44 * glowWeight;
+    }
+  }
+
   public setAnimPreviewMode(enabled: boolean): void {
     if (!this.player) return;
     if (enabled) {
@@ -172,7 +245,16 @@ export class WorldApp {
     const worldGltf = await loader.loadAsync('./models/island_world.glb');
 
     const cameraOccluders: THREE.Mesh[] = [];
-    const skipCamMat = new Set(['leaf', 'foliage_sakura', 'foliage_pine', 'lantern_glow', 'spirit_jade', 'AnimeSakuraBlossomMat']);
+    const skipCamMat = new Set([
+      'leaf',
+      'foliage_sakura',
+      'foliage_pine',
+      'lantern_glow',
+      'shoji_warm_glow',
+      'spirit_jade',
+      'AnimeSakuraBlossomMat',
+      'Nature | face colors',
+    ]);
 
     worldGltf.scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
@@ -189,11 +271,21 @@ export class WorldApp {
             std.emissive.set('#ff9fc5');
             std.emissiveIntensity = 0.16;
             std.needsUpdate = true;
+            if (!this.sakuraMats.includes(std)) this.sakuraMats.push(std);
           } else if (m && m.name === 'jabami_tronc_mat' && 'color' in m) {
             const trunk = m as THREE.MeshStandardMaterial;
             trunk.color.set('#e6d8cc');
             trunk.roughness = 0.88;
             trunk.needsUpdate = true;
+          } else if (m && m.name === 'shoji_warm_glow' && 'emissiveIntensity' in m) {
+            const std = m as THREE.MeshStandardMaterial;
+            if (!this.shojiMats.includes(std)) this.shojiMats.push(std);
+          } else if (m && m.name === 'lantern_glow' && 'emissiveIntensity' in m) {
+            const std = m as THREE.MeshStandardMaterial;
+            if (!this.lanternMats.includes(std)) this.lanternMats.push(std);
+          } else if (m && (m.name === 'WaterfallMat' || m.name === 'WaterfallStreamMat') && 'emissiveIntensity' in m) {
+            const std = m as THREE.MeshStandardMaterial;
+            if (!this.waterfallMats.includes(std)) this.waterfallMats.push(std);
           }
         }
 
@@ -208,6 +300,7 @@ export class WorldApp {
     });
     this.cameraRig.setOccluders(cameraOccluders);
     this.scene.add(worldGltf.scene);
+    this.applyAtmosphere(this.timeOfDay);
 
     this.callbacks.onProgress(0.55, 'Preparing island walkways & colliders...');
     const colGltf = await loader.loadAsync('./models/island_colliders.glb');
@@ -297,6 +390,11 @@ export class WorldApp {
     requestAnimationFrame(this.animate);
     const dt = this.clock.getDelta();
     const elapsed = this.clock.elapsedTime;
+
+    if (this.autoCycleTime) {
+      this.timeOfDay = normalizeHour(this.timeOfDay + dt * 0.45);
+      this.applyAtmosphere(this.timeOfDay);
+    }
 
     this.ocean.update(elapsed);
     this.ambient.update(elapsed, dt);

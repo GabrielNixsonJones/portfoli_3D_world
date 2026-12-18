@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { AtmosphereState } from './dayNightCycle';
 
 interface CloudCluster {
   group: THREE.Group;
@@ -19,6 +20,20 @@ export class AmbientLife {
   private readonly dummy = new THREE.Object3D();
   private readonly beacons: THREE.Mesh[] = [];
 
+  private skyUniforms!: {
+    uSkyTop: { value: THREE.Color };
+    uSkyMid: { value: THREE.Color };
+    uSkyHorizon: { value: THREE.Color };
+  };
+  private moonMesh!: THREE.Mesh;
+  private moonMat!: THREE.MeshBasicMaterial;
+  private moonHalo!: THREE.Sprite;
+  private sunMesh!: THREE.Mesh;
+  private sunMat!: THREE.MeshBasicMaterial;
+  private sunHalo!: THREE.Sprite;
+  private starMat!: THREE.PointsMaterial;
+  private cloudMat!: THREE.MeshStandardMaterial;
+
   private readonly spawnSealOuter: THREE.Mesh | null = null;
   private readonly spawnSealInner: THREE.Mesh | null = null;
   private readonly mistLayers: { mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number; speed: number; baseOpacity: number }[] = [];
@@ -26,7 +41,9 @@ export class AmbientLife {
   private readonly wispData: { center: THREE.Vector3; radius: number; phase: number; speed: number; bobAmp: number }[] = [];
 
   constructor(landmarkPositions: [number, number, number][], spawnPos?: [number, number, number]) {
+    this.buildSkyAndMoon();
     this.buildClouds();
+    this.buildWaterfallMist();
     this.petals = this.buildPetals();
     this.buildLandmarkBeacons(landmarkPositions);
     if (spawnPos) {
@@ -39,40 +56,217 @@ export class AmbientLife {
     }
   }
 
+  private buildSkyAndMoon(): void {
+    this.skyUniforms = {
+      uSkyTop: { value: new THREE.Color('#0b1838') },
+      uSkyMid: { value: new THREE.Color('#173262') },
+      uSkyHorizon: { value: new THREE.Color('#193660') },
+    };
+
+    const skyGeo = new THREE.SphereGeometry(420, 32, 20);
+    const skyMat = new THREE.ShaderMaterial({
+      uniforms: this.skyUniforms,
+      side: THREE.BackSide,
+      depthWrite: false,
+      vertexShader: /* glsl */ `
+        varying vec3 vLocalPos;
+        void main() {
+          vLocalPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uSkyTop;
+        uniform vec3 uSkyMid;
+        uniform vec3 uSkyHorizon;
+        varying vec3 vLocalPos;
+        void main() {
+          float h = clamp(normalize(vLocalPos).y, 0.0, 1.0);
+          vec3 col = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.28, h));
+          col = mix(col, uSkyTop, smoothstep(0.28, 0.85, h));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    this.group.add(new THREE.Mesh(skyGeo, skyMat));
+
+    const makeHaloTex = (inner: string, mid: string) => {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d')!;
+      const g = ctx.createRadialGradient(128, 128, 12, 128, 128, 124);
+      g.addColorStop(0.0, inner);
+      g.addColorStop(0.42, mid);
+      g.addColorStop(1.0, 'rgba(120, 160, 230, 0.0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 256, 256);
+      return new THREE.CanvasTexture(c);
+    };
+
+    // Full Moon + Halo
+    const moonPos = new THREE.Vector3(-92, 118, -210);
+    this.moonMat = new THREE.MeshBasicMaterial({ color: '#fff3cf', transparent: true, opacity: 1.0, fog: false });
+    this.moonMesh = new THREE.Mesh(new THREE.SphereGeometry(15.5, 28, 28), this.moonMat);
+    this.moonMesh.position.copy(moonPos);
+    this.group.add(this.moonMesh);
+
+    this.moonHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: makeHaloTex('rgba(255, 240, 195, 0.52)', 'rgba(210, 224, 255, 0.18)'),
+        transparent: true,
+        opacity: 1.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      })
+    );
+    this.moonHalo.position.copy(moonPos);
+    this.moonHalo.scale.set(78, 78, 1);
+    this.group.add(this.moonHalo);
+
+    // Sun + Warm Corona Halo
+    this.sunMat = new THREE.MeshBasicMaterial({ color: '#fff2ba', transparent: true, opacity: 0.0, fog: false });
+    this.sunMesh = new THREE.Mesh(new THREE.SphereGeometry(13.5, 24, 24), this.sunMat);
+    this.sunMesh.visible = false;
+    this.group.add(this.sunMesh);
+
+    this.sunHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: makeHaloTex('rgba(255, 230, 150, 0.65)', 'rgba(255, 178, 95, 0.22)'),
+        transparent: true,
+        opacity: 0.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      })
+    );
+    this.sunHalo.scale.set(84, 84, 1);
+    this.sunHalo.visible = false;
+    this.group.add(this.sunHalo);
+
+    // Overhead twinkling starfield
+    const starCount = 260;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI * 0.44;
+      const r = 385;
+      starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = r * Math.cos(phi);
+      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    this.starMat = new THREE.PointsMaterial({
+      color: '#dce9ff',
+      size: 1.5,
+      transparent: true,
+      opacity: 0.82,
+      fog: false,
+    });
+    this.group.add(new THREE.Points(starGeo, this.starMat));
+  }
+
+  public applyAtmosphere(atmo: AtmosphereState): void {
+    this.skyUniforms.uSkyTop.value.copy(atmo.skyTop);
+    this.skyUniforms.uSkyMid.value.copy(atmo.skyMid);
+    this.skyUniforms.uSkyHorizon.value.copy(atmo.skyHorizon);
+
+    this.cloudMat.color.copy(atmo.cloudColor);
+
+    this.starMat.opacity = atmo.starOpacity;
+    this.starMat.visible = atmo.starOpacity > 0.02;
+
+    const showMoon = atmo.moonOpacity > 0.02 && atmo.moonPos.y > -25;
+    this.moonMesh.visible = showMoon;
+    this.moonHalo.visible = showMoon;
+    if (showMoon) {
+      this.moonMesh.position.copy(atmo.moonPos);
+      this.moonHalo.position.copy(atmo.moonPos);
+      this.moonMat.opacity = atmo.moonOpacity;
+      (this.moonHalo.material as THREE.SpriteMaterial).opacity = atmo.moonOpacity;
+    }
+
+    const showSun = atmo.sunOpacity > 0.02 && atmo.sunPos.y > -18;
+    this.sunMesh.visible = showSun;
+    this.sunHalo.visible = showSun;
+    if (showSun) {
+      this.sunMesh.position.copy(atmo.sunPos);
+      this.sunHalo.position.copy(atmo.sunPos);
+      this.sunMat.opacity = atmo.sunOpacity;
+      (this.sunHalo.material as THREE.SpriteMaterial).opacity = atmo.sunOpacity;
+    }
+  }
+
+  private buildWaterfallMist(): void {
+    const mistTex = this.createMistTexture();
+    const spots = [
+      { x: 30.5, y: -0.6, z: 1.8, s: 15.0, op: 0.44 },
+      { x: 27.8, y: -0.5, z: 4.5, s: 13.0, op: 0.36 },
+      { x: 33.2, y: -0.5, z: 4.2, s: 13.0, op: 0.36 },
+      { x: 30.5, y: 1.2, z: 0.6, s: 11.5, op: 0.32 },
+    ];
+    for (let i = 0; i < spots.length; i++) {
+      const sp = spots[i];
+      const geo = new THREE.PlaneGeometry(sp.s, sp.s);
+      geo.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshBasicMaterial({
+        map: mistTex,
+        transparent: true,
+        opacity: sp.op,
+        depthWrite: false,
+      });
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(sp.x, sp.y, sp.z);
+      this.group.add(m);
+      this.mistLayers.push({
+        mesh: m,
+        baseX: sp.x,
+        baseZ: sp.z,
+        phase: i * 1.1,
+        speed: 0.45 + i * 0.08,
+        baseOpacity: sp.op,
+      });
+    }
+  }
+
   private buildClouds(): void {
-    const cloudMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
+    this.cloudMat = new THREE.MeshStandardMaterial({
+      color: '#d8e3f5',
       roughness: 0.92,
       metalness: 0.0,
+      fog: false,
     });
+    const cloudMat = this.cloudMat;
     const puffGeo = new THREE.IcosahedronGeometry(1, 1);
 
     const configs = [
-      { x: -60, y: 36, z: 45, s: 3.2, sp: 1.4 },
-      { x: 20, y: 42, z: 68, s: 3.8, sp: 1.1 },
-      { x: 75, y: 34, z: -20, s: 2.9, sp: 1.6 },
-      { x: -30, y: 40, z: -65, s: 3.5, sp: 1.25 },
-      { x: 48, y: 38, z: 25, s: 2.6, sp: 1.5 },
+      { x: -115, y: 66, z: -135, s: 6.2, sp: 0.9 },
+      { x: -42, y: 78, z: -155, s: 4.8, sp: 0.7 },
+      { x: 96, y: 68, z: -130, s: 6.8, sp: 1.1 },
+      { x: 30, y: 74, z: -165, s: 4.2, sp: 0.8 },
+      { x: -78, y: 62, z: 55, s: 4.6, sp: 1.0 },
     ];
 
     for (const cfg of configs) {
       const g = new THREE.Group();
-      const offsets: [number, number, number, number][] = [
-        [0, 0, 0, 1.3],
-        [1.2, -0.2, 0.2, 0.95],
-        [-1.15, -0.15, -0.1, 1.0],
-        [0.3, 0.25, 0.85, 0.85],
+      const offsets: [number, number, number, number, number][] = [
+        [0, 0.15, 0, 1.35, 0.82],
+        [1.25, -0.18, 0.15, 1.0, 0.72],
+        [-1.2, -0.15, -0.1, 1.05, 0.72],
+        [0.35, 0.25, 0.65, 0.85, 0.75],
       ];
-      for (const [ox, oy, oz, r] of offsets) {
+      for (const [ox, oy, oz, r, sy] of offsets) {
         const m = new THREE.Mesh(puffGeo, cloudMat);
         m.position.set(ox, oy, oz);
-        m.scale.setScalar(r);
+        m.scale.set(r, r * sy, r * 0.85);
         g.add(m);
       }
       g.position.set(cfg.x, cfg.y, cfg.z);
       g.scale.setScalar(cfg.s);
       this.group.add(g);
-      this.clouds.push({ group: g, speed: cfg.sp, limit: 150 });
+      this.clouds.push({ group: g, speed: cfg.sp, limit: 200 });
     }
   }
 
@@ -88,8 +282,8 @@ export class AmbientLife {
     const mesh = new THREE.InstancedMesh(geo, mat, count);
     for (let i = 0; i < count; i++) {
       this.petalData.push({
-        pos: new THREE.Vector3((Math.random() - 0.5) * 180, 2 + Math.random() * 18, (Math.random() - 0.5) * 180),
-        speed: 0.7 + Math.random() * 0.9,
+        pos: new THREE.Vector3((Math.random() - 0.5) * 140, 2 + Math.random() * 26, (Math.random() - 0.5) * 130),
+        speed: 0.75 + Math.random() * 0.95,
         phase: Math.random() * Math.PI * 2,
         rot: Math.random() * Math.PI,
       });
@@ -314,7 +508,7 @@ export class AmbientLife {
       p.pos.x += Math.sin(elapsed * 0.9 + p.phase) * 0.75 * dt;
       p.pos.z += Math.cos(elapsed * 0.7 + p.phase) * 0.5 * dt;
       if (p.pos.y < 0.2) {
-        p.pos.y = 18 + Math.random() * 4;
+        p.pos.y = 24 + Math.random() * 6;
       }
       this.dummy.position.copy(p.pos);
       this.dummy.rotation.set(elapsed + p.rot, elapsed * 0.8 + p.phase, p.rot);

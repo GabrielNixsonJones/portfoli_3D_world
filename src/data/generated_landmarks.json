@@ -2,8 +2,8 @@
   "spawn": {
     "position": [
       0.0,
-      0.65,
-      104.27
+      0.68,
+      78.0
     ],
     "rotationY": 3.141592653589793
   },
@@ -11,112 +11,74 @@
   "landmarks": [
     {
       "id": "harbor_pier",
-      "title": "Sunken Torii Sanctuary",
-      "zone": "Spirit-Gate Cove",
-      "subtitle": "Moonstone Dais & South Approach",
-      "description": "Awaken upon the mossy Moonstone Dais cradled by coastal basalt sea-stacks, drifting spirit wisps, and crimson Torii gates guarding the South Sea Gate.",
+      "title": "Spirit-Gate Pier",
+      "zone": "Arrival Harbor",
+      "subtitle": "Moonstone Dais & Torii Wharf",
+      "description": "Arrive beneath twilight sakura blossoms upon the Moonstone Dais, where spirit-lantern sailboats dock beside the crimson Harbor Torii.",
       "position": [
         0.0,
-        0.55,
-        100.77
+        0.62,
+        68.5
       ],
-      "bubbleHeight": 5.2,
-      "radius": 9.0,
-      "cameraOffset": [
-        14,
-        10,
-        16
-      ]
-    },
-    {
-      "id": "iron_forge",
-      "title": "South-West Blacksmith",
-      "zone": "Craft Quarter",
-      "subtitle": "Anvil & Timber Lane",
-      "description": "Just inside the South-West wall, ironworkers and stone masons keep the city gates and tools forged.",
-      "position": [
-        -26.15,
-        0.0,
-        59.46
-      ],
-      "bubbleHeight": 8.2,
+      "bubbleHeight": 6.4,
       "radius": 9.0,
       "cameraOffset": [
         15,
         11,
-        16
+        18
       ]
     },
     {
-      "id": "spice_market",
-      "title": "South-East Bazaar",
-      "zone": "Merchant District",
-      "subtitle": "Market Square & Gazebo",
-      "description": "Open-air market stalls and a shady resting pavilion sit beside the main avenue in the south-eastern quarter.",
+      "id": "harbor_market",
+      "title": "Seaside Market Square",
+      "zone": "Lower Bay Village",
+      "subtitle": "Harbor Stalls & Coastal Inns",
+      "description": "Just beyond the grand crimson Torii gate, warm shoji tea inns and bustling open-air booths welcome travelers from the sea.",
       "position": [
-        28.79,
         0.0,
-        24.51
+        1.45,
+        34.0
       ],
       "bubbleHeight": 7.5,
-      "radius": 9.5,
+      "radius": 10.0,
       "cameraOffset": [
         16,
         12,
-        17
+        18
       ]
     },
     {
-      "id": "grand_market",
-      "title": "North Grand Market",
-      "zone": "Central Boulevard",
-      "subtitle": "Archway & Tea Shops",
-      "description": "At the crossroads beyond the crimson Paifang archways, merchants gather along the wide northern avenue.",
+      "id": "mid_village",
+      "title": "Lantern Terrace Crossing",
+      "zone": "Middle Village",
+      "subtitle": "Merchants & Craft Quarter",
+      "description": "Connected by wide carved stone steps, multi-story timber residences glow with warm paper windows above the coastal bay.",
       "position": [
-        -14.96,
         0.0,
-        -28.41
+        6.22,
+        -4.0
       ],
-      "bubbleHeight": 8.8,
-      "radius": 9.5,
-      "cameraOffset": [
-        16,
-        12,
-        17
-      ]
-    },
-    {
-      "id": "grand_pagoda",
-      "title": "Three-Tier Pagoda (Lou)",
-      "zone": "North-East Citadel",
-      "subtitle": "Tallest Landmark (20m)",
-      "description": "Rising three stories above the north-eastern courtyard, the grand pagoda commands views across all four city walls and the sea.",
-      "position": [
-        32.94,
-        0.0,
-        -28.66
-      ],
-      "bubbleHeight": 21.4,
+      "bubbleHeight": 8.0,
       "radius": 10.5,
       "cameraOffset": [
-        21,
         17,
-        23
+        12,
+        19
       ]
     },
     {
-      "id": "sun_temple",
-      "title": "East Courtyard Temple",
-      "zone": "North-East Citadel",
-      "subtitle": "Sanctuary & Bamboo Garden",
-      "description": "Tucked beside the North-East watchtower and pagoda, this walled temple courtyard offers serene shade.",
+      "id": "west_pagoda",
+      "title": "West Bluff Watch Pagoda",
+      "zone": "Western Headland",
+      "subtitle": "Sea-Cliff Beacon Tower",
+      "description": "Perched high atop rugged coastal slate crags, this vermilion two-tier pagoda commands sweeping views over moonlit waves.",
       "position": [
-        33.06,
-        0.0,
-        -50.66
+        -43.5,
+        9.35,
+        -2.0
       ],
-      "bubbleHeight": 8.2,
-      "radius": 9.5,
+      "bubbleHeight": 11.5,
+      "radius": 8.5,
       "cameraOffset": [
         16,
         12,
@@ -124,41 +86,79 @@
       ]
     },
     {
-      "id": "pond_temple",
-      "title": "Lotus Pond Temple",
-      "zone": "North-West Citadel",
-      "subtitle": "Reflecting Water Courtyard",
-      "description": "An ancient sanctuary in the north-west corner featuring a calm stone reflecting pool and manicured garden.",
+      "id": "upper_west_shrine",
+      "title": "Blossom Ridge Pagoda",
+      "zone": "Upper-West Terrace",
+      "subtitle": "Ancient Sakura Sanctuary",
+      "description": "Cradled between mountain pines and blooming cherry boughs, a scarlet sentinel tower guards the western approach to the summit.",
       "position": [
-        -55.06,
-        0.0,
-        -50.54
+        -24.0,
+        10.35,
+        -30.5
       ],
-      "bubbleHeight": 8.2,
-      "radius": 9.5,
-      "cameraOffset": [
-        16,
-        12,
-        17
-      ]
-    },
-    {
-      "id": "islet_shrine",
-      "title": "East Ocean Shrine Islet",
-      "zone": "Outer Islet",
-      "subtitle": "Beyond the East Gate Bridge",
-      "description": "Exit through the East Gate and cross the red arched bridge over turquoise swells to reach the outer blossom shrine.",
-      "position": [
-        121.04,
-        1.25,
-        -13.2
-      ],
-      "bubbleHeight": 10.5,
-      "radius": 8.0,
+      "bubbleHeight": 11.0,
+      "radius": 8.5,
       "cameraOffset": [
         15,
         11,
-        15
+        16
+      ]
+    },
+    {
+      "id": "waterfall_bridge",
+      "title": "Moonfall Drum Bridge",
+      "zone": "Waterfall Gorge",
+      "subtitle": "Taiko-Bashi over Turquoise Rapids",
+      "description": "Cross the arched crimson drum bridge directly in front of the roaring cliffside cascade tumbling into the glowing sea lagoon.",
+      "position": [
+        30.5,
+        5.4,
+        23.0
+      ],
+      "bubbleHeight": 6.5,
+      "radius": 8.5,
+      "cameraOffset": [
+        14,
+        11,
+        18
+      ]
+    },
+    {
+      "id": "east_cliff_pagoda",
+      "title": "East Cape Sea Pagoda",
+      "zone": "Eastern Peninsula",
+      "subtitle": "Across the Waterfall Bridge",
+      "description": "Standing on an emerald peninsula framed by crashing surf and cherry petals, the eastern seaside tower greets passing sails.",
+      "position": [
+        48.5,
+        3.75,
+        23.0
+      ],
+      "bubbleHeight": 11.5,
+      "radius": 9.0,
+      "cameraOffset": [
+        16,
+        12,
+        18
+      ]
+    },
+    {
+      "id": "summit_keep",
+      "title": "Mooncrest Summit Sanctuary",
+      "zone": "Island Crown",
+      "subtitle": "Three-Tier Citadel & Shrine Wings",
+      "description": "Ascend the lantern-lined grand stairs to the tallest peak of the island, where the three-tier golden keep sits beneath the moon and ancient sakura.",
+      "position": [
+        0.0,
+        14.5,
+        -37.0
+      ],
+      "bubbleHeight": 17.5,
+      "radius": 11.5,
+      "cameraOffset": [
+        22,
+        16,
+        26
       ]
     }
   ]

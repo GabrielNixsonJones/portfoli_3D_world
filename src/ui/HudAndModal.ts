@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import { LandmarkDef } from '../data/landmarks';
 import { PreviewInfo } from '../world/PlayerController';
 import { FreeCamInfo } from '../world/CameraRig';
+import { formatTimeOfDay, getTimePhaseLabel } from '../world/dayNightCycle';
 
 export interface HudActions {
   onTeleport: (lm: LandmarkDef) => void;
   onCloseCard: () => void;
   onToggleOverview: (enabled: boolean) => void;
   onToggleFreeCam: (enabled: boolean) => void;
+  onSetTimeOfDay: (hour: number) => void;
+  onToggleAutoCycleTime: (enabled: boolean) => void;
   onEmote: () => void;
   onJump: () => void;
   onVirtualMove: (x: number, y: number, run: boolean) => void;
@@ -31,6 +34,11 @@ export class HudAndModal {
   private readonly freeCamBtn: HTMLButtonElement;
   private readonly freeCamHud: HTMLElement;
   private readonly controlsPill: HTMLElement;
+  private readonly timeSlider: HTMLInputElement;
+  private readonly timeReadout: HTMLElement;
+  private readonly timeAutoBtn: HTMLButtonElement;
+  private readonly timePresetsEl: HTMLElement;
+  private isDraggingTime = false;
 
   // Dev animation previewer elements
   private readonly animPanel: HTMLElement;
@@ -80,6 +88,20 @@ export class HudAndModal {
           <button class="hud-btn" id="btn-anim-dev" type="button">Anim Dev (P)</button>
         </div>
       </header>
+
+      <div class="time-pill" id="time-pill">
+        <div class="time-pill-head">
+          <span class="time-readout" id="time-readout">Night &bull; 22:00</span>
+          <button class="time-auto-btn" id="btn-time-auto" type="button">Auto</button>
+        </div>
+        <input class="time-slider" id="time-slider" type="range" min="0" max="24" step="0.05" value="22" aria-label="Time of Day" />
+        <div class="time-presets" id="time-presets">
+          <button class="time-preset-btn" data-hour="6.25" type="button">Dawn</button>
+          <button class="time-preset-btn" data-hour="12.5" type="button">Day</button>
+          <button class="time-preset-btn" data-hour="18.25" type="button">Sunset</button>
+          <button class="time-preset-btn is-active" data-hour="22" type="button">Night</button>
+        </div>
+      </div>
 
       <aside class="anim-dev-panel" id="anim-dev-panel" aria-hidden="true">
         <div class="drawer-header">
@@ -155,6 +177,10 @@ export class HudAndModal {
     this.freeCamBtn = root.querySelector('#btn-free-cam')!;
     this.freeCamHud = root.querySelector('#free-cam-hud')!;
     this.controlsPill = root.querySelector('#controls-pill')!;
+    this.timeSlider = root.querySelector('#time-slider')!;
+    this.timeReadout = root.querySelector('#time-readout')!;
+    this.timeAutoBtn = root.querySelector('#btn-time-auto')!;
+    this.timePresetsEl = root.querySelector('#time-presets')!;
     this.minimapCanvas = root.querySelector('#minimap-canvas')!;
     this.minimapCtx = this.minimapCanvas.getContext('2d')!;
 
@@ -220,6 +246,19 @@ export class HudAndModal {
     this.freeCamHud.textContent = `FREE CAM  |  X ${info.x.toFixed(1)}  Y ${info.y.toFixed(1)}  Z ${info.z.toFixed(1)}  |  ${Math.round(info.speed)} m/s`;
   }
 
+  public setTimeDisplay(hour: number, autoCycle: boolean): void {
+    const phase = getTimePhaseLabel(hour);
+    this.timeReadout.textContent = `${phase} \u2022 ${formatTimeOfDay(hour)}`;
+    if (!this.isDraggingTime) {
+      this.timeSlider.value = hour.toFixed(2);
+    }
+    this.timeAutoBtn.classList.toggle('is-active', autoCycle);
+    this.timePresetsEl.querySelectorAll<HTMLButtonElement>('.time-preset-btn').forEach((btn) => {
+      const match = btn.textContent?.trim() === phase;
+      btn.classList.toggle('is-active', match);
+    });
+  }
+
   public updateAnimPreview(info: PreviewInfo): void {
     if (!info.active) return;
     if (this.currentPreviewClip !== info.clip) {
@@ -279,43 +318,69 @@ export class HudAndModal {
     ctx.clearRect(0, 0, size, size);
 
     // Ocean backdrop
-    ctx.fillStyle = '#0e85b8';
+    ctx.fillStyle = '#0d3664';
     ctx.fillRect(0, 0, size, size);
 
-    // World bounds mapped to canvas (Three.js x in [-115..149], z in [-116..128])
+    // World bounds mapped to canvas (Three.js x in [-75..75], z in [-72..90])
     const toMap = (wx: number, wz: number): [number, number] => {
-      const nx = (wx + 115) / 264;
-      const ny = (wz + 116) / 244;
+      const nx = (wx + 76) / 152;
+      const ny = (wz + 72) / 162;
       return [nx * size, ny * size];
     };
 
-    // Main walled-city island & East Shrine Islet silhouettes
-    ctx.fillStyle = '#e5cf93';
+    // Organic Coastal Island beaches & green village plateaus
+    ctx.fillStyle = '#d9c287';
     ctx.beginPath();
     const [cx, cy] = toMap(0, 0);
-    ctx.ellipse(cx, cy, 52, 56, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy, 56, 52, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const [ix, iy] = toMap(119.0, -13.2);
+    // West bluff & East peninsula silhouettes
+    const [wxp, wyp] = toMap(-42, 2);
     ctx.beginPath();
-    ctx.ellipse(ix, iy, 9, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(wxp, wyp, 16, 15, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#5da449';
+    const [exp, eyp] = toMap(48, 23);
     ctx.beginPath();
-    ctx.ellipse(cx, cy, 44, 47, 0, 0, Math.PI * 2);
+    ctx.ellipse(exp, eyp, 15, 14, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const [wx0, wy0] = toMap(-72, -68);
-    const [wx1, wy1] = toMap(72, 68);
-    ctx.strokeStyle = '#686862';
-    ctx.lineWidth = 2.5;
-    ctx.strokeRect(wx0, wy0, wx1 - wx0, wy1 - wy0);
-
-    ctx.fillStyle = '#5da449';
+    ctx.fillStyle = '#478b3d';
     ctx.beginPath();
-    ctx.ellipse(ix, iy, 7.5, 7.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy, 48, 44, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(wxp, wyp, 13, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(exp, eyp, 12, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Turquoise Waterfall Cove inlet
+    const [gx0, gy0] = toMap(23, 0);
+    const [gx1, gy1] = toMap(39, 44);
+    ctx.fillStyle = '#1d8ba8';
+    ctx.fillRect(gx0, gy0, gx1 - gx0, gy1 - gy0);
+
+    // Arched red bridge & South Pier markers
+    const [bx0, by0] = toMap(20, 23);
+    const [bx1, by1] = toMap(41, 23);
+    ctx.strokeStyle = '#c83a34';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(bx0, by0);
+    ctx.lineTo(bx1, by1);
+    ctx.stroke();
+
+    const [px0, py0] = toMap(0, 48);
+    const [px1, py1] = toMap(0, 78);
+    ctx.strokeStyle = '#8b5a34';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(px0, py0);
+    ctx.lineTo(px1, py1);
+    ctx.stroke();
 
     // Landmarks
     for (const lm of this.landmarks) {
@@ -387,6 +452,34 @@ export class HudAndModal {
 
     this.freeCamBtn.addEventListener('click', () => {
       this.toggleFreeCam();
+    });
+
+    this.timeSlider.addEventListener('pointerdown', () => {
+      this.isDraggingTime = true;
+    });
+    const endTimeDrag = () => {
+      this.isDraggingTime = false;
+    };
+    window.addEventListener('pointerup', endTimeDrag);
+    this.timeSlider.addEventListener('input', () => {
+      const hour = Number(this.timeSlider.value);
+      this.actions.onSetTimeOfDay(hour);
+      this.setTimeDisplay(hour, this.timeAutoBtn.classList.contains('is-active'));
+    });
+
+    this.timeAutoBtn.addEventListener('click', () => {
+      const next = !this.timeAutoBtn.classList.contains('is-active');
+      this.timeAutoBtn.classList.toggle('is-active', next);
+      this.actions.onToggleAutoCycleTime(next);
+    });
+
+    this.timePresetsEl.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest('.time-preset-btn') as HTMLButtonElement | null;
+      if (!btn) return;
+      const hour = Number(btn.dataset.hour ?? '22');
+      this.actions.onToggleAutoCycleTime(false);
+      this.actions.onSetTimeOfDay(hour);
+      this.setTimeDisplay(hour, false);
     });
 
     btnEmote.addEventListener('click', () => this.actions.onEmote());
