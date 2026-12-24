@@ -1,0 +1,1651 @@
+/* ==========================================================================
+   Gabriel Nixon — Sumi-e Washi & Sougen-Style Scroll-to-3D-World Portfolio
+   ========================================================================== */
+
+:root {
+  --pf-paper: #f2ede2;
+  --pf-paper-deep: #e8e0cf;
+  --pf-ink: #191614;
+  --pf-ink-soft: #4e4740;
+  --pf-crimson: #be2626;
+  --pf-crimson-bright: #d93838;
+  --pf-gold: #c89b3c;
+  --pf-indigo: #0d121c;
+  --pf-indigo-card: rgba(20, 27, 42, 0.88);
+  --pf-font-brush: 'Kaushan Script', cursive;
+  --pf-font-serif: 'Shippori Mincho', 'Noto Serif JP', Georgia, serif;
+  --pf-font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+
+/* World HUD / Markers stay gently hidden while Portfolio Mode is active */
+body.is-portfolio-mode #hud-layer,
+body.is-portfolio-mode #markers-layer {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.55s ease, visibility 0.55s ease;
+}
+
+body:not(.is-portfolio-mode) #hud-layer,
+body:not(.is-portfolio-mode) #markers-layer {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1) 0.15s, visibility 0.65s ease;
+}
+
+/* Portfolio Root Overlay (sits cleanly over the live 3D #world-canvas) */
+#portfolio-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: auto;
+  opacity: 1;
+  visibility: visible;
+  user-select: text;
+  transition: opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.6s ease;
+}
+
+#portfolio-layer.is-exiting {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#portfolio-layer.is-world-active {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------------------
+   Fast Sougen-Style Intro Veil
+   -------------------------------------------------------------------------- */
+.pf-intro-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  background: var(--pf-paper);
+  transition: transform 0.85s cubic-bezier(0.76, 0, 0.24, 1), opacity 0.5s ease 0.35s, visibility 0.85s ease;
+}
+
+.pf-intro-veil.is-lifted {
+  transform: translateY(-100%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.pf-intro-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.pf-intro-seal {
+  writing-mode: vertical-rl;
+  padding: 12px 10px;
+  border-radius: 10px;
+  background: var(--pf-crimson);
+  color: #fff6ec;
+  font-family: var(--pf-font-serif);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  box-shadow: 0 10px 28px rgba(190, 38, 38, 0.26);
+}
+
+.pf-intro-bar {
+  width: 140px;
+  height: 2px;
+  background: rgba(25, 22, 20, 0.14);
+  overflow: hidden;
+  border-radius: 999px;
+}
+
+.pf-intro-bar span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--pf-crimson);
+  transform-origin: left center;
+  animation: pfIntroFill 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes pfIntroFill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+/* --------------------------------------------------------------------------
+   Direct-Entry Crimson/Ink Aperture Sweep Curtain
+   -------------------------------------------------------------------------- */
+.pf-transition-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at center, #1b1620 0%, #0b0e17 65%, #06080f 100%);
+  clip-path: circle(0% at 50% 50%);
+  pointer-events: none;
+  opacity: 0;
+  transition: clip-path 0.58s cubic-bezier(0.76, 0, 0.24, 1), opacity 0.35s ease;
+}
+
+.pf-transition-curtain.is-sweeping,
+.pf-transition-curtain.is-waiting {
+  clip-path: circle(150% at 50% 50%);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.pf-transition-curtain.is-returning {
+  clip-path: circle(0% at 50% 50%);
+  opacity: 0;
+}
+
+.pf-curtain-seal {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  color: #f8f1e4;
+  text-align: center;
+}
+
+.pf-curtain-seal span {
+  width: 72px;
+  height: 72px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid rgba(200, 155, 60, 0.65);
+  background: rgba(190, 38, 38, 0.22);
+  font-family: var(--pf-font-serif);
+  font-size: 30px;
+  color: #ffdf9a;
+  box-shadow: 0 0 40px rgba(190, 38, 38, 0.4);
+  animation: pfSealPulse 1.4s ease-in-out infinite;
+}
+
+.pf-curtain-seal small {
+  font-family: var(--pf-font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  color: rgba(248, 241, 228, 0.78);
+}
+
+@keyframes pfSealPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+}
+
+/* Ambient 2D Sakura Petals Canvas */
+#pf-petals-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------------------
+   Floating Top Navigation Bar
+   -------------------------------------------------------------------------- */
+.pf-nav {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 95;
+  padding: 14px 28px 0;
+  transition: background 0.35s ease, color 0.35s ease;
+}
+
+.pf-nav-inner {
+  max-width: 1380px;
+  margin: 0 auto;
+  padding: 10px 16px 10px 18px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: rgba(242, 237, 226, 0.72);
+  border: 1px solid rgba(25, 22, 20, 0.08);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 8px 28px rgba(25, 22, 20, 0.06);
+  transition: background 0.35s ease, border-color 0.35s ease, box-shadow 0.35s ease;
+}
+
+.pf-nav.is-scrolled .pf-nav-inner {
+  background: rgba(242, 237, 226, 0.92);
+  border-color: rgba(25, 22, 20, 0.12);
+  box-shadow: 0 12px 34px rgba(25, 22, 20, 0.11);
+}
+
+.pf-nav.is-dark .pf-nav-inner {
+  background: rgba(15, 20, 32, 0.82);
+  border-color: rgba(255, 240, 220, 0.14);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+}
+
+.pf-nav-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--pf-ink);
+  transition: opacity 0.2s ease, color 0.35s ease;
+}
+
+.pf-nav.is-dark .pf-nav-brand {
+  color: #f7f1e6;
+}
+
+.pf-nav-seal {
+  display: inline-grid;
+  place-items: center;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: var(--pf-crimson);
+  color: #fff6ec;
+  font-family: var(--pf-font-serif);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.pf-nav-name {
+  font-family: var(--pf-font-sans);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+}
+
+.pf-nav-links {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pf-nav-link {
+  border: 0;
+  background: transparent;
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-family: var(--pf-font-sans);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(25, 22, 20, 0.62);
+  cursor: pointer;
+  transition: color 0.22s ease, background 0.22s ease;
+}
+
+.pf-nav-link:hover {
+  color: var(--pf-ink);
+  background: rgba(25, 22, 20, 0.06);
+}
+
+.pf-nav-link.is-active {
+  color: var(--pf-crimson);
+  background: rgba(190, 38, 38, 0.09);
+}
+
+.pf-nav.is-dark .pf-nav-link {
+  color: rgba(247, 241, 230, 0.64);
+}
+
+.pf-nav.is-dark .pf-nav-link:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.pf-nav.is-dark .pf-nav-link.is-active {
+  color: #ffd98a;
+  background: rgba(200, 155, 60, 0.16);
+}
+
+.pf-enter-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 15px;
+  border-radius: 999px;
+  border: 1px solid rgba(190, 38, 38, 0.35);
+  background: linear-gradient(135deg, #c42828, #9d1c1c);
+  color: #fff8f0;
+  font-family: var(--pf-font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(190, 38, 38, 0.28);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, filter 0.2s ease;
+}
+
+.pf-enter-cta:hover {
+  transform: translateY(-1.5px);
+  box-shadow: 0 12px 26px rgba(190, 38, 38, 0.38);
+  filter: brightness(1.06);
+}
+
+.pf-enter-cta-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffd98a;
+  box-shadow: 0 0 10px #ffd98a;
+}
+
+.pf-enter-cta-arrow {
+  width: 15px;
+  height: 15px;
+  transition: transform 0.22s ease;
+}
+
+.pf-enter-cta:hover .pf-enter-cta-arrow {
+  transform: translateX(3px);
+}
+
+.pf-load-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.26);
+  color: #ffe3a6;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.pf-nav-progress-track {
+  max-width: 1320px;
+  margin: 6px auto 0;
+  height: 2px;
+  background: rgba(25, 22, 20, 0.08);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.pf-nav.is-dark .pf-nav-progress-track {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.pf-nav-progress-fill {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, var(--pf-crimson), var(--pf-gold));
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+/* --------------------------------------------------------------------------
+   Main Scroller Container
+   -------------------------------------------------------------------------- */
+.pf-scroller {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scroll-behavior: auto;
+  background: transparent;
+}
+
+.pf-scroller::-webkit-scrollbar {
+  width: 7px;
+}
+
+.pf-scroller::-webkit-scrollbar-track {
+  background: var(--pf-paper-deep);
+}
+
+.pf-scroller::-webkit-scrollbar-thumb {
+  background: rgba(190, 38, 38, 0.55);
+  border-radius: 999px;
+}
+
+.pf-section {
+  position: relative;
+  width: 100%;
+}
+
+.pf-container {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 clamp(24px, 5vw, 64px);
+}
+
+/* --------------------------------------------------------------------------
+   CHAPTER 01: HERO (Faithful to Gabriel's Reference Design)
+   -------------------------------------------------------------------------- */
+.pf-hero {
+  height: 112vh;
+  background: var(--pf-paper);
+  overflow: hidden;
+}
+
+.pf-hero-stage {
+  position: sticky;
+  top: 0;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+
+.pf-hero-bg {
+  position: absolute;
+  inset: -2.5%;
+  z-index: 1;
+  will-change: transform;
+  transform: scale(1.03);
+}
+
+.pf-hero-bg img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 62% center;
+  display: block;
+}
+
+.pf-hero-paper-vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(242, 237, 226, 0.24) 0%, rgba(242, 237, 226, 0.04) 48%, rgba(242, 237, 226, 0) 70%),
+    linear-gradient(180deg, rgba(242, 237, 226, 0.08) 0%, transparent 18%, transparent 86%, rgba(242, 237, 226, 0.96) 100%);
+  pointer-events: none;
+}
+
+.pf-hero-content {
+  position: relative;
+  z-index: 5;
+  margin-left: clamp(32px, 6.2vw, 108px);
+  margin-top: 2vh;
+  display: flex;
+  align-items: flex-start;
+  gap: clamp(18px, 2.2vw, 32px);
+  max-width: min(640px, 56vw);
+  will-change: transform, opacity;
+}
+
+/* Vertical Crimson Hanko Seal ("作品集") + Hairline Stem */
+.pf-hero-seal-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 4px;
+  opacity: 0;
+  transform: translateY(18px);
+  transition: opacity 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.15s, transform 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.15s;
+}
+
+#portfolio-layer.is-entered .pf-hero-seal-col {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.pf-hanko-seal {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  padding: 12px 9px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #c22828, #a21d1d);
+  color: #f8f1e4;
+  font-family: var(--pf-font-serif);
+  font-size: clamp(18px, 1.55vw, 23px);
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  line-height: 1;
+  box-shadow:
+    inset 0 0 0 1.5px rgba(255, 238, 218, 0.28),
+    0 8px 20px rgba(162, 29, 29, 0.25);
+}
+
+.pf-seal-stem {
+  display: block;
+  width: 1.5px;
+  height: clamp(140px, 21vh, 210px);
+  margin-top: 18px;
+  background: linear-gradient(180deg, rgba(25, 22, 20, 0.65) 0%, rgba(25, 22, 20, 0.28) 70%, transparent 100%);
+  transform-origin: top center;
+}
+
+.pf-hero-main-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* Eyebrow: PORTFOLIO ———————— */
+.pf-hero-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  width: min(390px, 100%);
+  margin-bottom: 10px;
+  opacity: 0;
+  transform: translateX(-14px);
+  transition: opacity 0.7s ease 0.24s, transform 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.24s;
+}
+
+#portfolio-layer.is-entered .pf-hero-eyebrow {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.pf-hero-eyebrow span {
+  font-family: var(--pf-font-sans);
+  font-size: clamp(12px, 1vw, 15px);
+  font-weight: 600;
+  letter-spacing: 0.34em;
+  color: #2b2623;
+}
+
+.pf-eyebrow-rule {
+  flex: 1;
+  height: 1.5px;
+  background: linear-gradient(90deg, rgba(25, 22, 20, 0.65), rgba(25, 22, 20, 0.1));
+}
+
+/* Hero Brush Calligraphy Name */
+.pf-hero-title {
+  font-family: var(--pf-font-brush);
+  font-weight: 400;
+  color: #161413;
+  line-height: 0.94;
+  letter-spacing: -0.01em;
+  text-shadow: 0 3px 0 rgba(25, 22, 20, 0.04);
+  margin-bottom: clamp(16px, 2.2vh, 24px);
+}
+
+.pf-title-line {
+  display: block;
+  opacity: 0;
+  transform: translateY(24px) rotate(-1.6deg);
+  transition: opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1), transform 0.95s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pf-title-first {
+  font-size: clamp(56px, 6.7vw, 104px);
+  transition-delay: 0.32s;
+}
+
+.pf-title-last {
+  position: relative;
+  display: inline-block;
+  margin-left: clamp(28px, 3.6vw, 62px);
+  margin-top: -4px;
+  font-size: clamp(54px, 6.4vw, 98px);
+  transition-delay: 0.44s;
+}
+
+#portfolio-layer.is-entered .pf-title-line {
+  opacity: 1;
+  transform: translateY(0) rotate(-1.6deg);
+}
+
+.pf-brush-slash {
+  position: absolute;
+  left: 34%;
+  bottom: -14px;
+  width: clamp(185px, 20vw, 290px);
+  height: auto;
+  fill: var(--pf-crimson);
+  pointer-events: none;
+  filter: drop-shadow(0 3px 6px rgba(190, 38, 38, 0.22));
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path 0.85s cubic-bezier(0.22, 1, 0.36, 1) 0.62s;
+}
+
+#portfolio-layer.is-entered .pf-brush-slash {
+  clip-path: inset(0 0% 0 0);
+}
+
+/* Tracked Discipline Tags */
+.pf-hero-disciplines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: clamp(10px, 1.3vw, 18px);
+  margin-top: 10px;
+  margin-bottom: clamp(22px, 3vh, 32px);
+  font-family: var(--pf-font-sans);
+  font-size: clamp(11px, 0.95vw, 13.5px);
+  font-weight: 600;
+  letter-spacing: 0.26em;
+  color: #2c2723;
+  opacity: 0;
+  transform: translateY(14px);
+  transition: opacity 0.75s ease 0.58s, transform 0.75s cubic-bezier(0.22, 1, 0.36, 1) 0.58s;
+}
+
+#portfolio-layer.is-entered .pf-hero-disciplines {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.pf-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--pf-crimson);
+  display: inline-block;
+}
+
+/* Social Ink Rings + Primary Direct World Entry Button */
+.pf-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+  opacity: 0;
+  transform: translateY(16px);
+  transition: opacity 0.8s ease 0.7s, transform 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.7s;
+}
+
+#portfolio-layer.is-entered .pf-hero-actions {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.pf-socials {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.pf-social-ring {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #f7f1e6;
+  text-decoration: none;
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), color 0.22s ease;
+}
+
+.pf-social-ring .pf-ink-circle {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: #24211f;
+  stroke: rgba(25, 22, 20, 0.35);
+  stroke-width: 1.5;
+  stroke-dasharray: 12 4 28 3;
+  transition: fill 0.25s ease, transform 0.35s ease;
+}
+
+.pf-social-ring:hover {
+  transform: translateY(-3px) scale(1.06);
+}
+
+.pf-social-ring:hover .pf-ink-circle {
+  fill: var(--pf-crimson);
+  transform: rotate(22deg);
+}
+
+.pf-social-glyph {
+  position: relative;
+  z-index: 2;
+  width: 22px;
+  height: 22px;
+}
+
+/* Hero Prominent "Enter 3D World" Button */
+.pf-hero-world-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 16px 9px 10px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(25, 22, 20, 0.85);
+  background: rgba(25, 22, 20, 0.92);
+  color: #faf3e8;
+  cursor: pointer;
+  box-shadow: 0 12px 30px rgba(25, 22, 20, 0.22);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), background 0.24s ease, border-color 0.24s ease, box-shadow 0.24s ease;
+}
+
+.pf-hero-world-btn:hover {
+  transform: translateY(-2px);
+  background: var(--pf-crimson);
+  border-color: var(--pf-crimson);
+  box-shadow: 0 16px 34px rgba(190, 38, 38, 0.32);
+}
+
+.pf-btn-kanji {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(200, 155, 60, 0.2);
+  border: 1px solid rgba(200, 155, 60, 0.55);
+  font-family: var(--pf-font-serif);
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffdf9a;
+}
+
+.pf-btn-copy {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  line-height: 1.15;
+}
+
+.pf-btn-copy strong {
+  font-family: var(--pf-font-sans);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.pf-btn-copy small {
+  font-size: 10.5px;
+  color: rgba(250, 243, 232, 0.72);
+  margin-top: 2px;
+}
+
+/* Scroll Cue */
+.pf-scroll-cue {
+  position: absolute;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: rgba(25, 22, 20, 0.72);
+  font-family: var(--pf-font-sans);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  transition: color 0.2s ease, transform 0.2s ease;
+}
+
+.pf-scroll-cue:hover {
+  color: var(--pf-crimson);
+  transform: translateX(-50%) translateY(2px);
+}
+
+.pf-scroll-line {
+  width: 1.5px;
+  height: 34px;
+  background: rgba(25, 22, 20, 0.16);
+  overflow: hidden;
+  position: relative;
+}
+
+.pf-scroll-line i {
+  position: absolute;
+  inset: 0;
+  background: var(--pf-crimson);
+  animation: pfScrollDrop 1.8s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
+@keyframes pfScrollDrop {
+  0% { transform: translateY(-100%); }
+  50% { transform: translateY(0%); }
+  100% { transform: translateY(100%); }
+}
+
+/* --------------------------------------------------------------------------
+   Shared Section Typography & Staggered Reveal System
+   -------------------------------------------------------------------------- */
+.pf-chapter-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--pf-font-sans);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  color: var(--pf-crimson);
+  margin-bottom: 18px;
+}
+
+.pf-kicker-light {
+  color: #f0c26b;
+}
+
+.pf-chapter-kanji {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--pf-crimson);
+  color: #fff6ec;
+  font-family: var(--pf-font-serif);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.pf-section-heading {
+  font-family: var(--pf-font-serif);
+  font-size: clamp(34px, 4.1vw, 56px);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  color: var(--pf-ink);
+}
+
+.pf-section-heading em {
+  font-family: var(--pf-font-brush);
+  font-style: normal;
+  font-weight: 400;
+  color: var(--pf-crimson);
+}
+
+.pf-heading-light {
+  color: #f7f1e6;
+}
+
+.pf-heading-light em {
+  color: #f0c26b;
+}
+
+.pf-section-lead {
+  margin-top: 20px;
+  font-size: 16px;
+  line-height: 1.7;
+  color: var(--pf-ink-soft);
+  max-width: 440px;
+}
+
+[data-reveal] {
+  opacity: 0;
+  transform: translateY(34px);
+  transition:
+    opacity 0.78s cubic-bezier(0.22, 1, 0.36, 1) var(--reveal-delay, 0ms),
+    transform 0.85s cubic-bezier(0.22, 1, 0.36, 1) var(--reveal-delay, 0ms);
+}
+
+[data-reveal].is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* --------------------------------------------------------------------------
+   CHAPTER 02: THE CRAFT (Sougen Sticky Split Ecosystem Grid)
+   -------------------------------------------------------------------------- */
+.pf-craft {
+  padding: clamp(90px, 12vh, 140px) 0;
+  background:
+    radial-gradient(circle at 12% 18%, rgba(190, 38, 38, 0.05), transparent 42%),
+    radial-gradient(circle at 88% 82%, rgba(200, 155, 60, 0.07), transparent 45%),
+    var(--pf-paper);
+}
+
+.pf-craft-grid {
+  display: grid;
+  grid-template-columns: minmax(300px, 0.92fr) minmax(360px, 1.18fr);
+  gap: clamp(36px, 6vw, 84px);
+  align-items: start;
+}
+
+.pf-craft-sticky {
+  position: sticky;
+  top: 120px;
+  padding-top: 12px;
+}
+
+.pf-craft-crest {
+  position: absolute;
+  top: -54px;
+  left: -58px;
+  width: 240px;
+  height: 240px;
+  color: rgba(190, 38, 38, 0.16);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.pf-craft-stats {
+  margin-top: 34px;
+  padding-top: 24px;
+  border-top: 1px solid rgba(25, 22, 20, 0.12);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+
+.pf-craft-stats strong {
+  display: block;
+  font-family: var(--pf-font-serif);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--pf-ink);
+}
+
+.pf-craft-stats span {
+  display: block;
+  margin-top: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--pf-ink-soft);
+}
+
+.pf-craft-cards {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 22px;
+}
+
+.pf-craft-card {
+  position: relative;
+  padding: 28px 30px;
+  border-radius: 22px;
+  background: rgba(255, 252, 246, 0.78);
+  border: 1px solid rgba(25, 22, 20, 0.1);
+  box-shadow: 0 12px 32px rgba(25, 22, 20, 0.05);
+  overflow: hidden;
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease, box-shadow 0.32s ease;
+}
+
+.pf-craft-card:hover {
+  transform: translateY(-5px);
+  border-color: rgba(190, 38, 38, 0.34);
+  box-shadow: 0 22px 44px rgba(25, 22, 20, 0.1);
+}
+
+.pf-craft-card-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.pf-craft-idx {
+  font-family: var(--pf-font-serif);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--pf-crimson);
+}
+
+.pf-craft-tag {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  color: var(--pf-ink-soft);
+}
+
+.pf-craft-kanji {
+  position: absolute;
+  top: 14px;
+  right: 22px;
+  font-family: var(--pf-font-serif);
+  font-size: 56px;
+  line-height: 1;
+  color: rgba(25, 22, 20, 0.055);
+  pointer-events: none;
+  transition: color 0.3s ease, transform 0.35s ease;
+}
+
+.pf-craft-card:hover .pf-craft-kanji {
+  color: rgba(190, 38, 38, 0.11);
+  transform: scale(1.08);
+}
+
+.pf-craft-card h3 {
+  font-family: var(--pf-font-serif);
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--pf-ink);
+}
+
+.pf-craft-card p {
+  margin-top: 10px;
+  font-size: 14.5px;
+  line-height: 1.68;
+  color: var(--pf-ink-soft);
+}
+
+.pf-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.pf-chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(25, 22, 20, 0.055);
+  border: 1px solid rgba(25, 22, 20, 0.09);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #2e2925;
+}
+
+/* --------------------------------------------------------------------------
+   CHAPTER 03: SELECTED WORKS (High-Contrast Sumi Curtain Reveal)
+   -------------------------------------------------------------------------- */
+.pf-works {
+  padding: 20px 0 40px;
+  background: var(--pf-paper);
+}
+
+.pf-works-curtain {
+  padding: clamp(92px, 12vh, 140px) 0;
+  background:
+    radial-gradient(circle at 82% 16%, rgba(190, 38, 38, 0.16), transparent 44%),
+    radial-gradient(circle at 14% 85%, rgba(200, 155, 60, 0.12), transparent 46%),
+    var(--pf-indigo);
+  color: #f7f1e6;
+  will-change: clip-path;
+}
+
+.pf-works-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.pf-works-intro {
+  max-width: 440px;
+  font-size: 15px;
+  line-height: 1.68;
+  color: rgba(247, 241, 230, 0.72);
+}
+
+.pf-works-list {
+  margin-top: 52px;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.pf-work-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 28px;
+  padding: 32px 34px;
+  border-radius: 24px;
+  background: var(--pf-indigo-card);
+  border: 1px solid rgba(255, 244, 226, 0.11);
+  overflow: hidden;
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.28s ease, box-shadow 0.34s ease;
+}
+
+.pf-work-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 22px;
+  bottom: 22px;
+  width: 3.5px;
+  border-radius: 999px;
+  background: var(--work-accent, var(--pf-crimson));
+}
+
+.pf-work-card:hover {
+  transform: translateY(-5px);
+  border-color: rgba(240, 194, 107, 0.34);
+  box-shadow: 0 24px 54px rgba(0, 0, 0, 0.38);
+}
+
+.pf-work-aside {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding-left: 8px;
+}
+
+.pf-work-num {
+  font-family: var(--pf-font-serif);
+  font-size: 38px;
+  font-weight: 700;
+  line-height: 1;
+  color: rgba(247, 241, 230, 0.24);
+}
+
+.pf-work-kanji {
+  font-family: var(--pf-font-serif);
+  font-size: 62px;
+  line-height: 1;
+  color: rgba(240, 194, 107, 0.16);
+}
+
+.pf-work-cat {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  color: #f0c26b;
+}
+
+.pf-work-body h3 {
+  margin-top: 8px;
+  font-family: var(--pf-font-serif);
+  font-size: clamp(24px, 2.4vw, 32px);
+  font-weight: 700;
+  color: #fffaf2;
+}
+
+.pf-work-sub {
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(247, 241, 230, 0.72);
+}
+
+.pf-work-desc {
+  margin-top: 14px;
+  font-size: 14.5px;
+  line-height: 1.72;
+  color: rgba(247, 241, 230, 0.78);
+  max-width: 720px;
+}
+
+.pf-work-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.pf-work-metrics span {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(190, 38, 38, 0.18);
+  border: 1px solid rgba(217, 56, 56, 0.35);
+  color: #ffd5d5;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.pf-work-footer {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(255, 244, 226, 0.1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.pf-work-stack {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pf-work-stack span {
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(247, 241, 230, 0.78);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.pf-work-enter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(240, 194, 107, 0.45);
+  background: rgba(240, 194, 107, 0.12);
+  color: #ffe3a6;
+  font-family: var(--pf-font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.22s ease, color 0.22s ease, transform 0.22s ease;
+}
+
+.pf-work-enter-btn svg {
+  width: 15px;
+  height: 15px;
+  transition: transform 0.22s ease;
+}
+
+.pf-work-enter-btn:hover {
+  background: var(--pf-crimson);
+  border-color: var(--pf-crimson);
+  color: #fff;
+  transform: translateY(-1px);
+}
+
+.pf-work-enter-btn:hover svg {
+  transform: translateX(3px);
+}
+
+/* --------------------------------------------------------------------------
+   CHAPTER 04: JOURNEY & MILESTONES (Sougen Sticky Roadmap Timeline)
+   -------------------------------------------------------------------------- */
+.pf-journey {
+  padding: clamp(92px, 12vh, 140px) 0;
+  background: var(--pf-paper);
+}
+
+.pf-journey-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.85fr) minmax(340px, 1.15fr);
+  gap: clamp(36px, 6vw, 84px);
+  align-items: start;
+}
+
+.pf-journey-sticky {
+  position: sticky;
+  top: 120px;
+}
+
+.pf-journey-meter {
+  margin-top: 32px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.pf-journey-counter {
+  font-family: var(--pf-font-serif);
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--pf-crimson);
+  min-width: 96px;
+}
+
+.pf-journey-track {
+  width: 3px;
+  height: 124px;
+  background: rgba(25, 22, 20, 0.12);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.pf-journey-fill {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(180deg, var(--pf-crimson), var(--pf-gold));
+  transform-origin: top center;
+  transform: scaleY(0.25);
+  transition: transform 0.25s ease-out;
+}
+
+.pf-inline-world-btn {
+  margin-top: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  border-radius: 999px;
+  border: 1.5px solid var(--pf-ink);
+  background: transparent;
+  color: var(--pf-ink);
+  font-family: var(--pf-font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.24s ease, color 0.24s ease, border-color 0.24s ease, transform 0.24s ease;
+}
+
+.pf-inline-world-btn svg {
+  width: 16px;
+  height: 16px;
+  transition: transform 0.24s ease;
+}
+
+.pf-inline-world-btn:hover {
+  background: var(--pf-crimson);
+  border-color: var(--pf-crimson);
+  color: #fff;
+  transform: translateY(-2px);
+}
+
+.pf-inline-world-btn:hover svg {
+  transform: translateX(4px);
+}
+
+.pf-journey-list {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.pf-milestone {
+  position: relative;
+  padding: 28px 30px;
+  border-radius: 22px;
+  background: rgba(255, 252, 246, 0.65);
+  border: 1px solid rgba(25, 22, 20, 0.1);
+  opacity: 0.6;
+  transform: translateX(12px) scale(0.985);
+  transition:
+    opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.35s ease,
+    box-shadow 0.45s ease,
+    background 0.35s ease;
+}
+
+.pf-milestone.is-active {
+  opacity: 1;
+  transform: translateX(0) scale(1);
+  background: rgba(255, 253, 248, 0.96);
+  border-color: rgba(190, 38, 38, 0.38);
+  box-shadow: 0 20px 44px rgba(25, 22, 20, 0.09);
+}
+
+.pf-milestone-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.pf-milestone-phase {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--pf-crimson);
+  color: #fff8f0;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.pf-milestone-period {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  color: var(--pf-ink-soft);
+}
+
+.pf-milestone-kanji {
+  margin-left: auto;
+  font-family: var(--pf-font-serif);
+  font-size: 32px;
+  color: rgba(190, 38, 38, 0.22);
+}
+
+.pf-milestone-role {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--pf-crimson);
+  margin-bottom: 4px;
+}
+
+.pf-milestone h3 {
+  font-family: var(--pf-font-serif);
+  font-size: 23px;
+  font-weight: 700;
+  color: var(--pf-ink);
+}
+
+.pf-milestone p {
+  margin-top: 10px;
+  font-size: 14.5px;
+  line-height: 1.68;
+  color: var(--pf-ink-soft);
+}
+
+/* --------------------------------------------------------------------------
+   CHAPTER 05: THE TORII PORTAL (Transparent Window Into Live 3D World!)
+   -------------------------------------------------------------------------- */
+.pf-portal {
+  height: 255vh;
+  background: transparent;
+}
+
+.pf-portal-sticky {
+  position: sticky;
+  top: 0;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.pf-portal-mask-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.pf-portal-rim {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 31vmax;
+  height: 31vmax;
+  transform: translate(-50%, -50%) scale(1);
+  pointer-events: none;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 0 24px rgba(190, 38, 38, 0.45));
+}
+
+.pf-portal-ring-svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.pf-ring-track {
+  fill: none;
+  stroke: rgba(240, 194, 107, 0.28);
+  stroke-width: 1.8;
+}
+
+.pf-ring-progress {
+  fill: none;
+  stroke: #e84444;
+  stroke-width: 3.4;
+  stroke-linecap: round;
+}
+
+.pf-portal-copy {
+  position: relative;
+  z-index: 4;
+  max-width: 540px;
+  padding: 28px 32px;
+  border-radius: 26px;
+  background: rgba(11, 15, 25, 0.62);
+  border: 1px solid rgba(240, 194, 107, 0.25);
+  backdrop-filter: blur(12px);
+  text-align: center;
+  color: #f8f2e7;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.45);
+  will-change: transform, opacity;
+}
+
+.pf-portal-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  color: #f0c26b;
+  margin-bottom: 14px;
+}
+
+.pf-portal-title {
+  font-family: var(--pf-font-serif);
+  font-size: clamp(32px, 4vw, 50px);
+  font-weight: 700;
+  line-height: 1.08;
+  color: #fffaf2;
+}
+
+.pf-portal-sub {
+  margin-top: 12px;
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: rgba(248, 242, 231, 0.8);
+}
+
+.pf-portal-actions {
+  margin-top: 22px;
+  display: flex;
+  justify-content: center;
+}
+
+.pf-portal-enter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 223, 154, 0.45);
+  background: linear-gradient(135deg, #d12e2e, #9e1b1b);
+  color: #fff9f0;
+  font-family: var(--pf-font-sans);
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 12px 32px rgba(190, 38, 38, 0.44);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), filter 0.22s ease;
+}
+
+.pf-portal-enter-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.pf-portal-enter-btn:hover {
+  transform: translateY(-2px) scale(1.02);
+  filter: brightness(1.08);
+}
+
+.pf-portal-meter {
+  margin-top: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: rgba(248, 242, 231, 0.64);
+}
+
+.pf-portal-meter strong {
+  color: #ffd98a;
+  font-size: 12px;
+}
+
+/* Return-to-Portfolio Pill inside the 3D World Top Bar */
+.hud-portfolio-btn {
+  border: 1px solid rgba(255, 236, 200, 0.24);
+  border-radius: 999px;
+  padding: 10px 14px;
+  background: rgba(190, 38, 38, 0.9);
+  color: #fff8f0;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(145, 22, 22, 0.32);
+  transition: transform 0.16s ease, filter 0.16s ease;
+}
+
+.hud-portfolio-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+}
+
+/* --------------------------------------------------------------------------
+   Responsive Refinements
+   -------------------------------------------------------------------------- */
+@media (max-width: 1040px) {
+  .pf-nav-links {
+    display: none;
+  }
+
+  .pf-hero-content {
+    margin-left: 28px;
+    max-width: min(560px, 86vw);
+  }
+
+  .pf-hero-bg img {
+    object-position: 70% center;
+  }
+
+  .pf-craft-grid,
+  .pf-journey-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .pf-craft-sticky,
+  .pf-journey-sticky {
+    position: relative;
+    top: 0;
+  }
+
+  .pf-work-card {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .pf-work-aside {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .pf-work-kanji {
+    font-size: 40px;
+  }
+}
+
+@media (max-width: 640px) {
+  .pf-nav {
+    padding: 10px 14px 0;
+  }
+
+  .pf-nav-name {
+    display: none;
+  }
+
+  .pf-hero-bg img {
+    object-position: 78% center;
+    opacity: 0.42;
+  }
+
+  .pf-hero-content {
+    margin-left: 18px;
+    margin-right: 18px;
+    max-width: 100%;
+  }
+
+  .pf-seal-stem {
+    height: 90px;
+  }
+
+  .pf-hero-actions {
+    gap: 14px;
+  }
+
+  .pf-portal-copy {
+    margin: 0 16px;
+    padding: 22px 20px;
+  }
+}

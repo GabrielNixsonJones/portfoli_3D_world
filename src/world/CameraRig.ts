@@ -31,6 +31,32 @@ export class CameraRig {
   private overviewMode = false;
   private previewMode = false;
   private freeCamMode = false;
+  private portalMode = true;
+  private portalProgress = 0;
+  private portalTargetProgress = 0;
+  private entrySwoopActive = false;
+  private entrySwoopElapsed = 0;
+  private readonly entrySwoopDuration = 0.95;
+  private readonly entryStartPos = new THREE.Vector3();
+  private readonly entryStartLook = new THREE.Vector3();
+  private readonly portalCamPos = new THREE.Vector3(44, 62, 134);
+  private readonly portalLookAt = new THREE.Vector3(0, 8, 18);
+  private readonly portalPosCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(44, 64, 136),
+    new THREE.Vector3(24, 34, 118),
+    new THREE.Vector3(10, 14, 100),
+    new THREE.Vector3(4.2, 6.4, 90.0),
+  ]);
+  private readonly portalLookCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 8.5, 16),
+    new THREE.Vector3(0, 5.0, 44),
+    new THREE.Vector3(0, 3.0, 68),
+    new THREE.Vector3(0, 2.13, 78.0),
+  ]);
+  private readonly tmpPortalPos = new THREE.Vector3();
+  private readonly tmpPortalLook = new THREE.Vector3();
+  private readonly tmpGameplayPos = new THREE.Vector3();
+  private readonly tmpGameplayLook = new THREE.Vector3();
 
   private readonly freePos = new THREE.Vector3();
   private readonly freeVel = new THREE.Vector3();
@@ -83,6 +109,35 @@ export class CameraRig {
 
   public clearFocus(): void {
     this.isFocused = false;
+  }
+
+  public setPortalMode(enabled: boolean): void {
+    this.portalMode = enabled;
+    this.entrySwoopActive = false;
+    if (enabled) {
+      this.isDragging = false;
+      this.freeCamMode = false;
+      this.isFocused = false;
+    }
+  }
+
+  public setPortalProgress(progress: number): void {
+    this.portalTargetProgress = THREE.MathUtils.clamp(progress, 0, 1);
+  }
+
+  public startWorldEntrySwoop(): void {
+    this.entryStartPos.copy(this.camera.position);
+    this.entryStartLook.copy(this.portalLookAt);
+    this.portalMode = false;
+    this.entrySwoopActive = true;
+    this.entrySwoopElapsed = 0;
+    this.targetYaw = 0.34;
+    this.targetPitch = 0.33;
+    this.targetDistance = 13.5;
+    this.yaw = 0.34;
+    this.pitch = 0.33;
+    this.distance = 13.5;
+    this.clampedDistance = 13.5;
   }
 
   public get isFreeCam(): boolean {
@@ -142,6 +197,52 @@ export class CameraRig {
 
   public update(playerPos: THREE.Vector3, dt: number): void {
     const safeDt = Math.min(dt, 0.05);
+
+    if (this.portalMode) {
+      // Smoothly scrub camera along aerial island vista -> harbor Torii -> samurai pier
+      const scrubSmooth = 1.0 - Math.exp(-7.0 * safeDt);
+      this.portalProgress += (this.portalTargetProgress - this.portalProgress) * scrubSmooth;
+      const t = THREE.MathUtils.clamp(this.portalProgress, 0, 1);
+      this.portalPosCurve.getPoint(t, this.tmpPortalPos);
+      this.portalLookCurve.getPoint(t, this.tmpPortalLook);
+      // Gentle cinematic breath drift at the top of the portal
+      const breath = (1 - t) * Math.sin(performance.now() * 0.00055);
+      this.tmpPortalPos.x += breath * 2.2;
+      this.tmpPortalPos.y += Math.cos(performance.now() * 0.00042) * (1 - t) * 1.1;
+
+      this.portalCamPos.lerp(this.tmpPortalPos, 1.0 - Math.exp(-9.0 * safeDt));
+      this.portalLookAt.lerp(this.tmpPortalLook, 1.0 - Math.exp(-9.0 * safeDt));
+      this.camera.position.copy(this.portalCamPos);
+      this.camera.lookAt(this.portalLookAt);
+      return;
+    }
+
+    if (this.entrySwoopActive) {
+      this.entrySwoopElapsed += safeDt;
+      const u = THREE.MathUtils.clamp(this.entrySwoopElapsed / this.entrySwoopDuration, 0, 1);
+      // Silky quintic ease-out into exact gameplay follow framing
+      const ease = 1 - Math.pow(1 - u, 4);
+
+      this.tmpGameplayLook.set(playerPos.x, playerPos.y + 1.45, playerPos.z);
+      const horiz = Math.cos(this.pitch) * this.distance;
+      const vert = Math.sin(this.pitch) * this.distance;
+      this.tmpGameplayPos.set(
+        this.tmpGameplayLook.x + Math.sin(this.yaw) * horiz,
+        this.tmpGameplayLook.y + vert,
+        this.tmpGameplayLook.z + Math.cos(this.yaw) * horiz
+      );
+
+      this.camera.position.lerpVectors(this.entryStartPos, this.tmpGameplayPos, ease);
+      this.currentTarget.lerpVectors(this.entryStartLook, this.tmpGameplayLook, ease);
+      this.camera.lookAt(this.currentTarget);
+
+      if (u >= 1) {
+        this.entrySwoopActive = false;
+        this.desiredTarget.copy(this.tmpGameplayLook);
+        this.currentTarget.copy(this.tmpGameplayLook);
+      }
+      return;
+    }
 
     if (this.freeCamMode) {
       this.updateFreeCam(safeDt);
@@ -267,6 +368,7 @@ export class CameraRig {
     el.addEventListener('contextmenu', (e) => e.preventDefault());
 
     el.addEventListener('pointerdown', (e) => {
+      if (this.portalMode || this.entrySwoopActive) return;
       if (e.button === 0 || e.button === 2) {
         this.isDragging = true;
         this.lastPointerX = e.clientX;
@@ -304,6 +406,7 @@ export class CameraRig {
     el.addEventListener(
       'wheel',
       (e) => {
+        if (this.portalMode || this.entrySwoopActive) return;
         if (this.freeCamMode) {
           e.preventDefault();
           const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;

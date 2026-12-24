@@ -19,7 +19,7 @@ export class OceanSystem {
   };
 
   constructor(waterLevel: number, sunDirection: THREE.Vector3) {
-    const geo = new THREE.PlaneGeometry(760, 760, 150, 150);
+    const geo = new THREE.PlaneGeometry(880, 880, 160, 160);
     geo.rotateX(-Math.PI / 2);
 
     this.uniforms = {
@@ -65,22 +65,28 @@ export class OceanSystem {
         varying float vWave;
 
         void main() {
-          // Organic island distance field matching coastal bays, headlands, East peninsula & pier (Three.js XZ = Blender X,-Y)
-          float dMain = length((vWorldPos.xz - vec2(0.0, 2.0)) / vec2(66.0, 58.0));
-          float dWest = length((vWorldPos.xz - vec2(-42.0, -2.0)) / vec2(17.5, 17.5));
-          float dEastPen = length((vWorldPos.xz - vec2(48.0, 23.0)) / vec2(15.5, 15.0));
+          // Organic island distance field matching coastal bays, headlands, NW/NE capes, pier & North Imperial Garden
+          float dMain = length((vWorldPos.xz - vec2(0.0, 2.0)) / vec2(74.0, 70.0));
+          float dNorthGarden = length((vWorldPos.xz - vec2(0.0, -88.0)) / vec2(46.0, 40.0));
+          float dWest = length((vWorldPos.xz - vec2(-42.0, -2.0)) / vec2(20.0, 20.0));
+          float dEastPen = length((vWorldPos.xz - vec2(48.0, 23.0)) / vec2(17.5, 17.0));
+          float dNWCape = length((vWorldPos.xz - vec2(-36.0, -52.0)) / vec2(21.0, 19.0));
+          float dNECape = length((vWorldPos.xz - vec2(36.0, -48.0)) / vec2(21.0, 19.0));
           float dPier = length((vWorldPos.xz - vec2(0.0, 78.0)) / vec2(12.5, 12.5));
           float dGorgeBay = length((vWorldPos.xz - vec2(30.5, 14.0)) / vec2(10.0, 22.0));
-          float coastDist = min(min(dMain, dWest), min(dEastPen, dPier));
+          float coastDist = min(min(min(min(dMain, dNorthGarden), dWest), min(dEastPen, dPier)), min(dNWCape, dNECape));
           coastDist = max(coastDist, 1.05 - smoothstep(0.0, 1.15, dGorgeBay) * 0.25);
 
           float shallowFactor = 1.0 - smoothstep(0.76, 1.38, coastDist);
           vec3 col = mix(uDeepColor, uShallowColor, shallowFactor);
 
-          // Waterfall plunge pool aerated turquoise glow & churning foam around (30.5, 1.2)
-          float dSplash = length(vWorldPos.xz - vec2(30.5, 2.0));
-          float waterfallFoam = (1.0 - smoothstep(2.0, 13.0, dSplash)) * (0.55 + 0.35 * sin(dSplash * 1.4 - uTime * 4.2));
-          col = mix(col, vec3(0.45, 0.92, 1.0), (1.0 - smoothstep(3.0, 18.0, dSplash)) * 0.42);
+          // Waterfall plunge pool aerated turquoise glow & churning foam across all 3 waterfalls
+          float dSplash1 = length(vWorldPos.xz - vec2(30.5, 2.0));
+          float dSplash2 = length(vWorldPos.xz - vec2(-46.5, -80.5));
+          float dSplash3 = length(vWorldPos.xz - vec2(45.5, -80.5));
+          float dSplash = min(dSplash1, min(dSplash2, dSplash3));
+          float waterfallFoam = (1.0 - smoothstep(2.0, 12.5, dSplash)) * (0.55 + 0.35 * sin(dSplash * 1.4 - uTime * 4.2));
+          col = mix(col, vec3(0.45, 0.92, 1.0), (1.0 - smoothstep(3.0, 17.0, dSplash)) * 0.42);
 
           // Stylized shoreline & wave crest shimmer
           float ringWave = sin(coastDist * 38.0 - uTime * 2.4);
@@ -98,7 +104,7 @@ export class OceanSystem {
           // Fade cleanly into atmospheric horizon fog color
           float dist = length(vWorldPos.xz);
           float alpha = mix(0.92, 0.98, 1.0 - shallowFactor);
-          float horizonFade = smoothstep(210.0, 325.0, dist);
+          float horizonFade = smoothstep(250.0, 390.0, dist);
           col = mix(col, uHorizonColor, horizonFade);
 
           gl_FragColor = vec4(col, alpha);

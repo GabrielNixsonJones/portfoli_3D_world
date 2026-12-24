@@ -135,6 +135,101 @@ export class PlayerController {
     return this.clipOrder;
   }
 
+  public get heading(): number {
+    return this.yaw;
+  }
+
+  public getGroundHeightAt(x: number, yHint: number, z: number): number {
+    const hit = this.sampleGroundHeight(x, yHint + 8.0, z);
+    return hit !== null ? hit : yHint;
+  }
+
+  /**
+   * Finds the nearest dry, walkable, obstacle-free landing position around a target point
+   * (checking exact center first so narrow bridges, piers, and open pavilions land dead-center,
+   * while solid buildings/pagodas automatically step onto their adjacent open plaza).
+   */
+  public findSafeLanding(targetX: number, targetY: number, targetZ: number): THREE.Vector3 {
+    const exactY = this.checkSafeLandingSpot(targetX, targetY, targetZ);
+    if (exactY !== null) {
+      return new THREE.Vector3(targetX, exactY, targetZ);
+    }
+
+    const dirs: Array<[number, number]> = [
+      [0, 1],
+      [-1, 0],
+      [1, 0],
+      [0, -1],
+      [-0.707, 0.707],
+      [0.707, 0.707],
+      [-0.707, -0.707],
+      [0.707, -0.707],
+    ];
+    for (const r of [2.6, 3.8, 5.0, 5.8, 6.8]) {
+      for (const [dx, dz] of dirs) {
+        const cx = targetX + dx * r;
+        const cz = targetZ + dz * r;
+        const gy = this.checkSafeLandingSpot(cx, targetY, cz);
+        if (gy !== null) {
+          return new THREE.Vector3(cx, gy, cz);
+        }
+      }
+    }
+
+    return new THREE.Vector3(targetX, this.getGroundHeightAt(targetX, targetY, targetZ), targetZ);
+  }
+
+  private checkSafeLandingSpot(x: number, yHint: number, z: number): number | null {
+    // 1. Must hit a dry walkable surface close to the landmark elevation (never drop off a bridge/cliff into water)
+    const groundY = this.sampleGroundHeight(x, yHint + 3.5, z);
+    if (groundY === null) return null;
+    if (groundY <= this.waterLevel + 0.45) return null;
+    if (Math.abs(groundY - yHint) > 2.6) return null;
+
+    // 2. Verify surrounding footing so we don't spawn perched on a railing edge or cliff rim
+    const pad = 0.45;
+    for (const [ox, oz] of [
+      [pad, 0],
+      [-pad, 0],
+      [0, pad],
+      [0, -pad],
+    ]) {
+      const ng = this.sampleGroundHeight(x + ox, groundY + 1.5, z + oz);
+      if (ng === null || ng <= this.waterLevel + 0.35 || Math.abs(ng - groundY) > 0.85) {
+        return null;
+      }
+    }
+
+    // 3. Reject if inside or underneath a solid obstacle box (e.g., pagoda base plinth or building body)
+    this.tmpRay.origin.set(x, groundY + 9.0, z);
+    this.tmpRay.direction.set(0, -1, 0);
+    const obsTopHit = this.obsBvh.raycastFirst(this.tmpRay, THREE.DoubleSide, 0, 8.85);
+    if (obsTopHit && obsTopHit.point.y >= groundY + 0.15) {
+      return null;
+    }
+
+    // 4. Horizontal clearance sphere against walls, rails, pillars, and trees
+    const checkR = this.radius + 0.32;
+    this.tmpSphere.center.set(x, groundY + 0.78, z);
+    this.tmpSphere.radius = checkR;
+    let blocked = false;
+    this.obsBvh.shapecast({
+      intersectsBounds: (box) => !blocked && box.intersectsSphere(this.tmpSphere),
+      intersectsTriangle: (tri) => {
+        if (blocked) return true;
+        tri.closestPointToPoint(this.tmpSphere.center, this.tmpClosest);
+        if (this.tmpSphere.center.distanceTo(this.tmpClosest) < checkR) {
+          blocked = true;
+          return true;
+        }
+        return false;
+      },
+    });
+    if (blocked) return null;
+
+    return groundY;
+  }
+
   public getClipDuration(name: string): number {
     return this.actions.get(name)?.getClip().duration ?? 0;
   }
@@ -345,10 +440,31 @@ export class PlayerController {
       const nextX = this.position.x + moveVec.x * this.currentSpeed * safeDt;
       const nextZ = this.position.z + moveVec.z * this.currentSpeed * safeDt;
 
-      // Probe terrain height ahead so player stays on walkable land (doesn't walk off cliffs into ocean)
-      const groundAhead = this.sampleGroundHeight(nextX, this.position.y + 2.2, nextZ);
-      if (groundAhead !== null && groundAhead > this.waterLevel + 0.15) {
+      // Probe terrain height ahead so player stays on walkable land and cannot step off steep cliffs
+      const canStepTo = (tx: number, tz: number): boolean => {
+        const g = this.sampleGroundHeight(tx, this.position.y + 2.2, tz);
+        if (g === null || g <= this.waterLevel + 0.15) return false;
+        if (this.isGrounded) {
+          if (this.position.y - g > 1.35) return false;
+          if (g - this.position.y > 0.95) return false;
+        }
+        return true;
+      };
+
+      const lookX = nextX + moveVec.x * 0.35;
+      const lookZ = nextZ + moveVec.z * 0.35;
+      if (canStepTo(nextX, nextZ) && canStepTo(lookX, lookZ)) {
         this.position.x = nextX;
+        this.position.z = nextZ;
+      } else if (
+        canStepTo(nextX, this.position.z) &&
+        canStepTo(nextX + Math.sign(moveVec.x) * 0.35, this.position.z)
+      ) {
+        this.position.x = nextX;
+      } else if (
+        canStepTo(this.position.x, nextZ) &&
+        canStepTo(this.position.x, nextZ + Math.sign(moveVec.z) * 0.35)
+      ) {
         this.position.z = nextZ;
       } else {
         this.clickTarget = null;
@@ -381,9 +497,12 @@ export class PlayerController {
       }
     } else if (groundY !== null) {
       const diffY = groundY - this.position.y;
-      if (Math.abs(diffY) < 1.6) {
-        this.position.y = THREE.MathUtils.lerp(this.position.y, groundY, 1.0 - Math.exp(-18.0 * safeDt));
-      } else if (diffY < -1.6) {
+      if (diffY >= 0 && diffY < 1.6) {
+        const nextY = THREE.MathUtils.lerp(this.position.y, groundY, 1.0 - Math.exp(-32.0 * safeDt));
+        this.position.y = Math.max(nextY, groundY - 0.03);
+      } else if (diffY < 0 && diffY > -1.6) {
+        this.position.y = THREE.MathUtils.lerp(this.position.y, groundY, 1.0 - Math.exp(-22.0 * safeDt));
+      } else if (diffY <= -1.6) {
         this.isGrounded = false;
         this.verticalVel = 0;
       }

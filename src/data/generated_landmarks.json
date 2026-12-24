@@ -36,7 +36,7 @@
       "description": "Just beyond the grand crimson Torii gate, warm shoji tea inns and bustling open-air booths welcome travelers from the sea.",
       "position": [
         0.0,
-        1.45,
+        1.58,
         34.0
       ],
       "bubbleHeight": 7.5,
@@ -159,6 +159,25 @@
         22,
         16,
         26
+      ]
+    },
+    {
+      "id": "imperial_garden",
+      "title": "Northern Imperial Sakura Garden",
+      "zone": "Northern Gardens",
+      "subtitle": "Moon Bridges, Canals & Red Pavilion",
+      "description": "Descend the stone stairways behind the Summit Keep into a serene imperial sakura garden with arched stone moon bridges, sunken koi streams, a crimson cliff Torii, and an open-air Sanctuary Pavilion.",
+      "position": [
+        0.0,
+        10.68,
+        -106.5
+      ],
+      "bubbleHeight": 13.5,
+      "radius": 11.0,
+      "cameraOffset": [
+        22,
+        15,
+        24
       ]
     }
   ]

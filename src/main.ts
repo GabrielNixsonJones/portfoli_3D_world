@@ -1,77 +1,126 @@
 import './style.css';
+import './portfolio.css';
 import * as THREE from 'three';
 import { WORLD_MANIFEST, LandmarkDef } from './data/landmarks';
 import { WorldApp } from './world/WorldApp';
 import { MarkersOverlay } from './ui/MarkersOverlay';
 import { HudAndModal } from './ui/HudAndModal';
+import { PortfolioExperience } from './ui/PortfolioExperience';
 
 const canvas = document.getElementById('world-canvas') as HTMLCanvasElement;
 const markersLayer = document.getElementById('markers-layer') as HTMLElement;
 const hudLayer = document.getElementById('hud-layer') as HTMLElement;
+const portfolioLayer = document.getElementById('portfolio-layer') as HTMLElement;
 
 const discovered = new Set<string>();
 let currentProximity: LandmarkDef | null = null;
 let isModalOpen = false;
 let latestPlayerPos = new THREE.Vector3(...WORLD_MANIFEST.spawn.position);
 
-const hud = new HudAndModal(hudLayer, WORLD_MANIFEST.landmarks, {
-  onTeleport: (lm) => {
-    world.teleportToLandmark(lm);
+let world: WorldApp | null = null;
+
+const portfolio = new PortfolioExperience(portfolioLayer, {
+  onPortalProgress: (progress) => {
+    world?.setPortalProgress(progress);
   },
-  onCloseCard: () => {
-    isModalOpen = false;
-    world.closeInspection();
-  },
-  onToggleOverview: (enabled) => {
-    world.setOverviewMode(enabled);
-  },
-  onToggleFreeCam: (enabled) => {
-    world.setFreeCamMode(enabled);
-  },
-  onSetTimeOfDay: (hour) => {
-    world.setTimeOfDay(hour);
-  },
-  onToggleAutoCycleTime: (enabled) => {
-    world.setAutoCycleTime(enabled);
-  },
-  onEmote: () => {
-    world.playerController?.triggerEmote();
-  },
-  onJump: () => {
-    world.playerController?.triggerJump();
-  },
-  onVirtualMove: (x, y, run) => {
-    world.playerController?.setVirtualInput(x, y, run);
-  },
-  onToggleAnimPreview: (enabled) => {
-    world.setAnimPreviewMode(enabled);
-  },
-  onSelectAnimClip: (clipName) => {
-    world.playerController?.startPreview(clipName);
-  },
-  onSetAnimPaused: (paused) => {
-    world.playerController?.setPreviewPaused(paused);
-  },
-  onSetAnimSpeed: (speed) => {
-    world.playerController?.setPreviewSpeed(speed);
-  },
-  onScrubAnim: (ratio) => {
-    world.playerController?.scrubPreview(ratio);
+  onEnterWorld: (landmarkId) => {
+    document.body.classList.remove('is-portfolio-mode');
+    world?.setPortfolioMode(false);
+    if (landmarkId) {
+      const targetLm = WORLD_MANIFEST.landmarks.find((l) => l.id === landmarkId);
+      if (targetLm) {
+        window.setTimeout(() => {
+          world?.teleportToLandmark(targetLm);
+        }, 520);
+      }
+    }
   },
 });
 
-const world = new WorldApp(canvas, {
+const hud = new HudAndModal(hudLayer, WORLD_MANIFEST.landmarks, {
+  onReturnToPortfolio: () => {
+    isModalOpen = false;
+    world?.closeInspection();
+    world?.setPortfolioMode(true);
+    document.body.classList.add('is-portfolio-mode');
+    portfolio.showFromWorld();
+  },
+  onTeleport: (lm) => {
+    if (world?.getFreeCamInfo().active) {
+      hud.toggleFreeCam(false);
+    }
+    world?.teleportToLandmark(lm);
+  },
+  onInspectLandmark: (lm) => {
+    if (world?.getFreeCamInfo().active) {
+      hud.toggleFreeCam(false);
+    }
+    world?.inspectLandmark(lm);
+  },
+  onToggleWorldMap: (open) => {
+    if (open && isModalOpen) {
+      isModalOpen = false;
+      hud.closeModal();
+    }
+    world?.setMapOpen(open);
+  },
+  onCloseCard: () => {
+    isModalOpen = false;
+    world?.closeInspection();
+  },
+  onToggleOverview: (enabled) => {
+    world?.setOverviewMode(enabled);
+  },
+  onToggleFreeCam: (enabled) => {
+    world?.setFreeCamMode(enabled);
+  },
+  onSetTimeOfDay: (hour) => {
+    world?.setTimeOfDay(hour);
+  },
+  onToggleAutoCycleTime: (enabled) => {
+    world?.setAutoCycleTime(enabled);
+  },
+  onEmote: () => {
+    world?.playerController?.triggerEmote();
+  },
+  onJump: () => {
+    world?.playerController?.triggerJump();
+  },
+  onVirtualMove: (x, y, run) => {
+    world?.playerController?.setVirtualInput(x, y, run);
+  },
+  onToggleAnimPreview: (enabled) => {
+    world?.setAnimPreviewMode(enabled);
+  },
+  onSelectAnimClip: (clipName) => {
+    world?.playerController?.startPreview(clipName);
+  },
+  onSetAnimPaused: (paused) => {
+    world?.playerController?.setPreviewPaused(paused);
+  },
+  onSetAnimSpeed: (speed) => {
+    world?.playerController?.setPreviewSpeed(speed);
+  },
+  onScrubAnim: (ratio) => {
+    world?.playerController?.scrubPreview(ratio);
+  },
+});
+
+world = new WorldApp(canvas, {
   onProgress: (ratio, label) => {
     hud.setProgress(ratio, label);
+    portfolio.setWorldProgress(ratio, label);
   },
-  onReady: (clipNames) => {
-    const pc = world.playerController;
+  onReady: (clipNames, mapSnapshot, mapBounds) => {
+    const pc = world?.playerController;
     if (pc) {
       hud.setAnimationClips(
         clipNames.map((name) => ({ name, duration: pc.getClipDuration(name) }))
       );
     }
+    hud.setWorldMapTexture(mapSnapshot, mapBounds);
     hud.hidePreloader();
+    portfolio.markWorldReady();
   },
   onProximityChange: (landmark, playerPos) => {
     currentProximity = landmark;
@@ -90,30 +139,37 @@ const world = new WorldApp(canvas, {
 });
 
 const markers = new MarkersOverlay(markersLayer, WORLD_MANIFEST.landmarks, (lm) => {
-  if (world.getFreeCamInfo().active) {
+  if (world?.getFreeCamInfo().active) {
     hud.toggleFreeCam(false);
   }
-  world.inspectLandmark(lm);
+  world?.inspectLandmark(lm);
 });
 
 hud.setTimeDisplay(world.getTimeOfDay(), world.getAutoCycleTime());
 
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Escape' && isModalOpen) {
-    isModalOpen = false;
-    hud.closeModal();
+  if (portfolio.isActive) return;
+  if (e.code === 'Escape') {
+    if (hud.isWorldMapOpen) {
+      hud.toggleWorldMap(false);
+    } else if (isModalOpen) {
+      isModalOpen = false;
+      hud.closeModal();
+    }
   }
 });
 
 function uiLoop(): void {
   requestAnimationFrame(uiLoop);
+  if (!world) return;
   const preview = world.playerController?.getPreviewInfo();
   const freeCam = world.getFreeCamInfo();
+  const mapOpen = hud.isWorldMapOpen;
   markers.update(
     world.camera,
     currentProximity?.id ?? null,
     discovered,
-    isModalOpen || Boolean(preview?.active)
+    portfolio.isActive || isModalOpen || mapOpen || Boolean(preview?.active)
   );
   if (preview?.active) {
     hud.updateAnimPreview(preview);
@@ -124,7 +180,8 @@ function uiLoop(): void {
   if (world.getAutoCycleTime()) {
     hud.setTimeDisplay(world.getTimeOfDay(), true);
   }
-  hud.updateMinimap(latestPlayerPos, discovered);
+  const heading = world.playerController?.heading ?? WORLD_MANIFEST.spawn.rotationY;
+  hud.updateMinimap(latestPlayerPos, heading, discovered);
 }
 
 uiLoop();

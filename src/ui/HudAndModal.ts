@@ -2,10 +2,14 @@ import * as THREE from 'three';
 import { LandmarkDef } from '../data/landmarks';
 import { PreviewInfo } from '../world/PlayerController';
 import { FreeCamInfo } from '../world/CameraRig';
+import { MapBounds, WORLD_MAP_BOUNDS } from '../world/WorldApp';
 import { formatTimeOfDay, getTimePhaseLabel } from '../world/dayNightCycle';
 
 export interface HudActions {
+  onReturnToPortfolio?: () => void;
   onTeleport: (lm: LandmarkDef) => void;
+  onInspectLandmark: (lm: LandmarkDef) => void;
+  onToggleWorldMap: (open: boolean) => void;
   onCloseCard: () => void;
   onToggleOverview: (enabled: boolean) => void;
   onToggleFreeCam: (enabled: boolean) => void;
@@ -28,8 +32,17 @@ export class HudAndModal {
   private readonly discoveredEl: HTMLElement;
   private readonly promptBanner: HTMLElement;
   private readonly modalCard: HTMLElement;
+  private readonly minimapWrap: HTMLElement;
   private readonly minimapCanvas: HTMLCanvasElement;
   private readonly minimapCtx: CanvasRenderingContext2D;
+  private readonly worldMapBtn: HTMLButtonElement;
+  private readonly worldMapModal: HTMLElement;
+  private readonly worldMapCanvas: HTMLCanvasElement;
+  private readonly worldMapCtx: CanvasRenderingContext2D;
+  private readonly worldMapZoomLabel: HTMLElement;
+  private readonly worldMapCoordsLabel: HTMLElement;
+  private readonly worldMapCard: HTMLElement;
+  private readonly worldMapDiscoveredEl: HTMLElement;
   private readonly drawer: HTMLElement;
   private readonly freeCamBtn: HTMLButtonElement;
   private readonly freeCamHud: HTMLElement;
@@ -56,6 +69,21 @@ export class HudAndModal {
   private freeCamEnabled = false;
   private drawerOpen = false;
   private animPanelOpen = false;
+  private worldMapOpen = false;
+  private mapSnapshot: HTMLCanvasElement | null = null;
+  private mapBounds: MapBounds = WORLD_MAP_BOUNDS;
+  private mapZoom = 1.12;
+  private mapPanX = 0;
+  private mapPanY = 0;
+  private mapDragging = false;
+  private mapDragMoved = false;
+  private mapDragLastX = 0;
+  private mapDragLastY = 0;
+  private hoveredLandmark: LandmarkDef | null = null;
+  private selectedMapLandmark: LandmarkDef | null = null;
+  private lastPlayerPos = new THREE.Vector3();
+  private lastPlayerHeading = Math.PI;
+  private lastDiscovered = new Set<string>();
   private clipEntries: { name: string; duration: number }[] = [];
   private currentPreviewClip = 'Idle';
   private isScrubbing = false;
@@ -75,12 +103,16 @@ export class HudAndModal {
       </div>
 
       <header class="top-bar">
-        <div class="brand-pill">
-          <span class="brand-dot"></span>
-          <span>Coastal Samurai Island</span>
+        <div style="display:flex;align-items:center;gap:10px;pointer-events:auto;">
+          <button class="hud-portfolio-btn" id="btn-back-portfolio" type="button" title="Return to Portfolio">&larr; Portfolio</button>
+          <div class="brand-pill">
+            <span class="brand-dot"></span>
+            <span>Coastal Samurai Island</span>
+          </div>
         </div>
         <div class="top-actions">
           <div class="stat-pill" id="discovered-count">0 / ${landmarks.length} Discovered</div>
+          <button class="hud-btn" id="btn-world-map" type="button">Map (M)</button>
           <button class="hud-btn" id="btn-map-drawer" type="button">Locations</button>
           <button class="hud-btn" id="btn-overview" type="button">Sky View</button>
           <button class="hud-btn" id="btn-free-cam" type="button">Free Cam (C)</button>
@@ -153,10 +185,63 @@ export class HudAndModal {
         <span><strong>Shift</strong> Run</span>
         <span><strong>Space</strong> Jump</span>
         <span><strong>Drag</strong> Orbit</span>
+        <span><strong>M</strong> Map</span>
       </div>
 
-      <div class="minimap-wrap">
-        <canvas id="minimap-canvas" width="164" height="164"></canvas>
+      <button class="minimap-wrap" id="minimap-wrap" type="button" title="Open Full Island Map (M)" aria-label="Open Full Island Map">
+        <span class="minimap-compass-n">N</span>
+        <canvas id="minimap-canvas" width="328" height="328"></canvas>
+        <span class="minimap-expand-badge">Map &bull; M</span>
+      </button>
+
+      <div class="world-map-modal" id="world-map-modal" aria-hidden="true">
+        <div class="world-map-backdrop" id="world-map-backdrop"></div>
+        <div class="world-map-shell">
+          <div class="world-map-header">
+            <div class="world-map-title-group">
+              <span class="modal-badge">ISLAND ATLAS</span>
+              <h2>Coastal Samurai Island</h2>
+              <span class="world-map-discovered" id="world-map-discovered">0 / ${landmarks.length} Discovered</span>
+            </div>
+            <div class="world-map-toolbar">
+              <button class="map-tool-btn" id="btn-map-zoom-out" type="button" title="Zoom Out">&minus;</button>
+              <span class="map-zoom-readout" id="world-map-zoom">112%</span>
+              <button class="map-tool-btn" id="btn-map-zoom-in" type="button" title="Zoom In">+</button>
+              <button class="map-tool-btn" id="btn-map-center" type="button" title="Center on Samurai">You</button>
+              <button class="map-tool-btn" id="btn-map-reset" type="button" title="Reset Map View">Reset</button>
+              <button class="icon-close map-close-btn" id="btn-world-map-close" type="button" aria-label="Close Map">&times;</button>
+            </div>
+          </div>
+
+          <div class="world-map-stage">
+            <canvas id="world-map-canvas"></canvas>
+
+            <div class="world-map-legend">
+              <span><i class="legend-dot is-you"></i>Samurai</span>
+              <span><i class="legend-dot is-visited"></i>Discovered</span>
+              <span><i class="legend-dot is-new"></i>Undiscovered</span>
+            </div>
+
+            <div class="world-map-card" id="world-map-card" aria-hidden="true">
+              <div class="world-map-card-head">
+                <span class="modal-badge" id="map-card-zone"></span>
+                <button class="icon-close" id="btn-map-card-close" type="button">&times;</button>
+              </div>
+              <h3 id="map-card-title"></h3>
+              <p class="world-map-card-sub" id="map-card-subtitle"></p>
+              <p class="world-map-card-desc" id="map-card-desc"></p>
+              <div class="world-map-card-actions">
+                <button class="primary-btn" id="btn-map-teleport" type="button">Teleport Here</button>
+                <button class="secondary-btn" id="btn-map-inspect" type="button">Inspect</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="world-map-footer">
+            <span class="world-map-hint">Click a landmark pin to inspect or teleport &bull; Double-click to fast travel &bull; Scroll to zoom &bull; Drag to pan</span>
+            <span class="world-map-coords" id="world-map-coords">X 0.0 &nbsp; Z 0.0</span>
+          </div>
+        </div>
       </div>
 
       <div class="touch-controls" id="touch-controls">
@@ -181,8 +266,17 @@ export class HudAndModal {
     this.timeReadout = root.querySelector('#time-readout')!;
     this.timeAutoBtn = root.querySelector('#btn-time-auto')!;
     this.timePresetsEl = root.querySelector('#time-presets')!;
+    this.minimapWrap = root.querySelector('#minimap-wrap')!;
     this.minimapCanvas = root.querySelector('#minimap-canvas')!;
     this.minimapCtx = this.minimapCanvas.getContext('2d')!;
+    this.worldMapBtn = root.querySelector('#btn-world-map')!;
+    this.worldMapModal = root.querySelector('#world-map-modal')!;
+    this.worldMapCanvas = root.querySelector('#world-map-canvas')!;
+    this.worldMapCtx = this.worldMapCanvas.getContext('2d')!;
+    this.worldMapZoomLabel = root.querySelector('#world-map-zoom')!;
+    this.worldMapCoordsLabel = root.querySelector('#world-map-coords')!;
+    this.worldMapCard = root.querySelector('#world-map-card')!;
+    this.worldMapDiscoveredEl = root.querySelector('#world-map-discovered')!;
 
     this.animPanel = root.querySelector('#anim-dev-panel')!;
     this.animBtn = root.querySelector('#btn-anim-dev')!;
@@ -195,8 +289,37 @@ export class HudAndModal {
 
     this.populateDrawer(root.querySelector('#drawer-list')!, new Set());
     this.bindUi(root);
+    this.bindWorldMapUi(root);
     this.bindAnimDevUi(root);
     this.bindTouchJoystick(root);
+  }
+
+  public get isWorldMapOpen(): boolean {
+    return this.worldMapOpen;
+  }
+
+  public setWorldMapTexture(snapshot: HTMLCanvasElement, bounds: MapBounds): void {
+    this.mapSnapshot = snapshot;
+    this.mapBounds = bounds;
+    this.renderFullWorldMap();
+  }
+
+  public toggleWorldMap(force?: boolean): void {
+    const next = force !== undefined ? force : !this.worldMapOpen;
+    if (next === this.worldMapOpen) return;
+    this.worldMapOpen = next;
+    this.worldMapModal.classList.toggle('is-open', next);
+    this.worldMapModal.setAttribute('aria-hidden', next ? 'false' : 'true');
+    this.worldMapBtn.classList.toggle('is-active', next);
+    if (next) {
+      this.drawerOpen = false;
+      this.drawer.classList.remove('is-open');
+      this.resizeFullMapCanvas();
+      this.renderFullWorldMap();
+    } else {
+      this.selectMapLandmark(null);
+    }
+    this.actions.onToggleWorldMap(next);
   }
 
   public setAnimationClips(clips: { name: string; duration: number }[]): void {
@@ -307,102 +430,473 @@ export class HudAndModal {
   }
 
   public updateDiscoveryUI(discovered: Set<string>): void {
-    this.discoveredEl.textContent = `${discovered.size} / ${this.landmarks.length} Discovered`;
+    const label = `${discovered.size} / ${this.landmarks.length} Discovered`;
+    this.discoveredEl.textContent = label;
+    this.worldMapDiscoveredEl.textContent = label;
     const list = this.drawer.querySelector('#drawer-list');
     if (list) this.populateDrawer(list as HTMLElement, discovered);
   }
 
-  public updateMinimap(playerPos: THREE.Vector3, discovered: Set<string>): void {
+  public updateMinimap(playerPos: THREE.Vector3, playerHeading: number, discovered: Set<string>): void {
+    this.lastPlayerPos.copy(playerPos);
+    this.lastPlayerHeading = playerHeading;
+    this.lastDiscovered = discovered;
+
     const ctx = this.minimapCtx;
     const size = this.minimapCanvas.width;
     ctx.clearRect(0, 0, size, size);
 
-    // Ocean backdrop
-    ctx.fillStyle = '#0d3664';
+    // Ocean base fallback while assets load
+    ctx.fillStyle = '#0d4776';
     ctx.fillRect(0, 0, size, size);
 
-    // World bounds mapped to canvas (Three.js x in [-75..75], z in [-72..90])
-    const toMap = (wx: number, wz: number): [number, number] => {
-      const nx = (wx + 76) / 152;
-      const ny = (wz + 72) / 162;
-      return [nx * size, ny * size];
-    };
+    const spanX = this.mapBounds.maxX - this.mapBounds.minX;
+    const spanZ = this.mapBounds.maxZ - this.mapBounds.minZ;
 
-    // Organic Coastal Island beaches & green village plateaus
-    ctx.fillStyle = '#d9c287';
-    ctx.beginPath();
-    const [cx, cy] = toMap(0, 0);
-    ctx.ellipse(cx, cy, 56, 52, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Live zoomed local window (~132m across) centered smoothly on the Samurai, clamped to island bounds
+    const viewSpan = 132;
+    const halfView = viewSpan * 0.5;
+    const cx = THREE.MathUtils.clamp(
+      playerPos.x,
+      this.mapBounds.minX + halfView,
+      this.mapBounds.maxX - halfView
+    );
+    const cz = THREE.MathUtils.clamp(
+      playerPos.z,
+      this.mapBounds.minZ + halfView,
+      this.mapBounds.maxZ - halfView
+    );
 
-    // West bluff & East peninsula silhouettes
-    const [wxp, wyp] = toMap(-42, 2);
-    ctx.beginPath();
-    ctx.ellipse(wxp, wyp, 16, 15, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    const [exp, eyp] = toMap(48, 23);
-    ctx.beginPath();
-    ctx.ellipse(exp, eyp, 15, 14, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#478b3d';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, 48, 44, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(wxp, wyp, 13, 12, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(exp, eyp, 12, 11, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Turquoise Waterfall Cove inlet
-    const [gx0, gy0] = toMap(23, 0);
-    const [gx1, gy1] = toMap(39, 44);
-    ctx.fillStyle = '#1d8ba8';
-    ctx.fillRect(gx0, gy0, gx1 - gx0, gy1 - gy0);
-
-    // Arched red bridge & South Pier markers
-    const [bx0, by0] = toMap(20, 23);
-    const [bx1, by1] = toMap(41, 23);
-    ctx.strokeStyle = '#c83a34';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(bx0, by0);
-    ctx.lineTo(bx1, by1);
-    ctx.stroke();
-
-    const [px0, py0] = toMap(0, 48);
-    const [px1, py1] = toMap(0, 78);
-    ctx.strokeStyle = '#8b5a34';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(px0, py0);
-    ctx.lineTo(px1, py1);
-    ctx.stroke();
-
-    // Landmarks
-    for (const lm of this.landmarks) {
-      const [lx, ly] = toMap(lm.position[0], lm.position[2]);
-      ctx.fillStyle = discovered.has(lm.id) ? '#63f2a1' : '#ffe07d';
-      ctx.beginPath();
-      ctx.arc(lx, ly, 4.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#182430';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
+    if (this.mapSnapshot) {
+      const imgW = this.mapSnapshot.width;
+      const imgH = this.mapSnapshot.height;
+      const sx = ((cx - halfView - this.mapBounds.minX) / spanX) * imgW;
+      const sy = ((cz - halfView - this.mapBounds.minZ) / spanZ) * imgH;
+      const sw = (viewSpan / spanX) * imgW;
+      const sh = (viewSpan / spanZ) * imgH;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(this.mapSnapshot, sx, sy, sw, sh, 0, 0, size, size);
     }
 
-    // Samurai player dot
-    const [px, py] = toMap(playerPos.x, playerPos.z);
-    ctx.fillStyle = '#ff4b55';
+    // Subtle radial vignette for crisp cartographic legibility
+    const vig = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.32, size * 0.5, size * 0.5, size * 0.62);
+    vig.addColorStop(0, 'rgba(10, 26, 48, 0)');
+    vig.addColorStop(1, 'rgba(8, 22, 42, 0.28)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, size, size);
+
+    const toMini = (wx: number, wz: number): [number, number] => [
+      ((wx - (cx - halfView)) / viewSpan) * size,
+      ((wz - (cz - halfView)) / viewSpan) * size,
+    ];
+
+    // Landmarks (pinched cleanly inside radar rim if just off-screen? Keep in-view pins crisp)
+    for (const lm of this.landmarks) {
+      const [lx, ly] = toMini(lm.position[0], lm.position[2]);
+      if (lx < -12 || lx > size + 12 || ly < -12 || ly > size + 12) continue;
+      const isDisc = discovered.has(lm.id);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(lx, ly, 9.5, 0, Math.PI * 2);
+      ctx.fillStyle = isDisc ? 'rgba(67, 232, 155, 0.26)' : 'rgba(255, 224, 125, 0.30)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(lx, ly, 5.8, 0, Math.PI * 2);
+      ctx.fillStyle = isDisc ? '#3ce896' : '#ffe07d';
+      ctx.fill();
+      ctx.strokeStyle = '#102032';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Samurai directional heading cone + crimson arrow chevron
+    const [px, py] = toMini(playerPos.x, playerPos.z);
+    this.drawPlayerMarker(ctx, px, py, playerHeading, 1.0);
+
+    if (this.worldMapOpen) {
+      this.renderFullWorldMap();
+    }
+  }
+
+  private drawPlayerMarker(
+    ctx: CanvasRenderingContext2D,
+    px: number,
+    py: number,
+    heading: number,
+    scale: number
+  ): void {
+    const dirAngle = Math.atan2(Math.cos(heading), Math.sin(heading));
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(dirAngle);
+
+    // Translucent forward vision cone
+    const coneLen = 30 * scale;
+    const coneGrad = ctx.createRadialGradient(0, 0, 2 * scale, 0, 0, coneLen);
+    coneGrad.addColorStop(0, 'rgba(255, 92, 92, 0.45)');
+    coneGrad.addColorStop(1, 'rgba(255, 92, 92, 0.0)');
+    ctx.fillStyle = coneGrad;
     ctx.beginPath();
-    ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, coneLen, -0.52, 0.52);
+    ctx.closePath();
+    ctx.fill();
+
+    // Directional crimson chevron with crisp white outline
+    const r = 10.5 * scale;
+    ctx.beginPath();
+    ctx.moveTo(r * 1.25, 0);
+    ctx.lineTo(-r * 0.85, -r * 0.78);
+    ctx.lineTo(-r * 0.42, 0);
+    ctx.lineTo(-r * 0.85, r * 0.78);
+    ctx.closePath();
+    ctx.fillStyle = '#ff4b55';
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.6 * scale;
+    ctx.lineJoin = 'round';
     ctx.stroke();
+    ctx.restore();
+  }
+
+  private resizeFullMapCanvas(): void {
+    const stage = this.worldMapCanvas.parentElement;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(320, Math.round(rect.width));
+    const h = Math.max(260, Math.round(rect.height));
+    if (this.worldMapCanvas.width !== Math.round(w * dpr) || this.worldMapCanvas.height !== Math.round(h * dpr)) {
+      this.worldMapCanvas.width = Math.round(w * dpr);
+      this.worldMapCanvas.height = Math.round(h * dpr);
+    }
+  }
+
+  private getFullMapTransform(): { drawSize: number; originX: number; originY: number; w: number; h: number } {
+    const w = this.worldMapCanvas.width;
+    const h = this.worldMapCanvas.height;
+    const baseSize = Math.min(w, h) * 1.06;
+    const drawSize = baseSize * this.mapZoom;
+    const maxPanX = Math.max(0, (drawSize - w) * 0.5 + baseSize * 0.25);
+    const maxPanY = Math.max(0, (drawSize - h) * 0.5 + baseSize * 0.25);
+    this.mapPanX = THREE.MathUtils.clamp(this.mapPanX, -maxPanX, maxPanX);
+    this.mapPanY = THREE.MathUtils.clamp(this.mapPanY, -maxPanY, maxPanY);
+    const originX = (w - drawSize) * 0.5 + this.mapPanX;
+    const originY = (h - drawSize) * 0.5 + this.mapPanY;
+    return { drawSize, originX, originY, w, h };
+  }
+
+  private worldToFullMap(wx: number, wz: number): [number, number] {
+    const { drawSize, originX, originY } = this.getFullMapTransform();
+    const nx = (wx - this.mapBounds.minX) / (this.mapBounds.maxX - this.mapBounds.minX);
+    const nz = (wz - this.mapBounds.minZ) / (this.mapBounds.maxZ - this.mapBounds.minZ);
+    return [originX + nx * drawSize, originY + nz * drawSize];
+  }
+
+  private fullMapToWorld(px: number, py: number): [number, number] {
+    const { drawSize, originX, originY } = this.getFullMapTransform();
+    const nx = (px - originX) / drawSize;
+    const nz = (py - originY) / drawSize;
+    return [
+      this.mapBounds.minX + nx * (this.mapBounds.maxX - this.mapBounds.minX),
+      this.mapBounds.minZ + nz * (this.mapBounds.maxZ - this.mapBounds.minZ),
+    ];
+  }
+
+  private renderFullWorldMap(): void {
+    if (!this.worldMapOpen) return;
+    this.resizeFullMapCanvas();
+    const ctx = this.worldMapCtx;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const { drawSize, originX, originY, w, h } = this.getFullMapTransform();
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#0c5c87';
+    ctx.fillRect(0, 0, w, h);
+
+    if (this.mapSnapshot) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(this.mapSnapshot, originX, originY, drawSize, drawSize);
+    }
+
+    // Subtle cartographic lat/lon grid lines
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+    ctx.lineWidth = 1 * dpr;
+    for (let gx = -100; gx <= 100; gx += 40) {
+      const [sx] = this.worldToFullMap(gx, 0);
+      ctx.beginPath();
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, h);
+      ctx.stroke();
+    }
+    for (let gz = -120; gz <= 80; gz += 40) {
+      const [, sy] = this.worldToFullMap(0, gz);
+      ctx.beginPath();
+      ctx.moveTo(0, sy);
+      ctx.lineTo(w, sy);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Landmark pins + crisp pill labels
+    for (const lm of this.landmarks) {
+      const [lx, ly] = this.worldToFullMap(lm.position[0], lm.position[2]);
+      const isDisc = this.lastDiscovered.has(lm.id);
+      const isHovered = this.hoveredLandmark?.id === lm.id;
+      const isSelected = this.selectedMapLandmark?.id === lm.id;
+      const pinR = (isSelected || isHovered ? 9.5 : 7.5) * dpr;
+
+      ctx.save();
+      if (isSelected || isHovered) {
+        ctx.beginPath();
+        ctx.arc(lx, ly, pinR + 7 * dpr, 0, Math.PI * 2);
+        ctx.fillStyle = isSelected ? 'rgba(255, 93, 85, 0.32)' : 'rgba(255, 255, 255, 0.30)';
+        ctx.fill();
+      }
+
+      ctx.beginPath();
+      ctx.arc(lx, ly, pinR, 0, Math.PI * 2);
+      ctx.fillStyle = isSelected ? '#ff5d55' : isDisc ? '#3ce896' : '#ffe07d';
+      ctx.fill();
+      ctx.strokeStyle = '#132234';
+      ctx.lineWidth = 2.4 * dpr;
+      ctx.stroke();
+
+      // Readable floating label pill above each pin
+      ctx.font = `600 ${Math.round(11.5 * dpr)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      const text = lm.title;
+      const tw = ctx.measureText(text).width;
+      const padX = 7 * dpr;
+      const pillH = 20 * dpr;
+      const pillW = tw + padX * 2;
+      const px = lx - pillW * 0.5;
+      const py = ly - pinR - pillH - 5 * dpr;
+
+      ctx.fillStyle = isSelected ? 'rgba(24, 39, 56, 0.96)' : 'rgba(255, 252, 245, 0.92)';
+      ctx.strokeStyle = isSelected ? '#ff5d55' : 'rgba(24, 39, 56, 0.25)';
+      ctx.lineWidth = 1.4 * dpr;
+      ctx.beginPath();
+      ctx.roundRect(px, py, pillW, pillH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isSelected ? '#ffffff' : '#182738';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, lx, py + pillH * 0.5 + 0.5 * dpr);
+      ctx.restore();
+    }
+
+    // Live Samurai marker on full map
+    const [spx, spy] = this.worldToFullMap(this.lastPlayerPos.x, this.lastPlayerPos.z);
+    this.drawPlayerMarker(ctx, spx, spy, this.lastPlayerHeading, 0.95 * dpr);
+
+    // Cartographic Compass Rose in top-right corner of the map canvas
+    this.drawCompassRose(ctx, w - 42 * dpr, 42 * dpr, 24 * dpr, dpr);
+  }
+
+  private drawCompassRose(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    r: number,
+    dpr: number
+  ): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 6 * dpr, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(15, 32, 52, 0.72)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.lineWidth = 1.5 * dpr;
+    ctx.stroke();
+
+    // North crimson needle & South pale needle
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.72);
+    ctx.lineTo(r * 0.24, 0);
+    ctx.lineTo(-r * 0.24, 0);
+    ctx.closePath();
+    ctx.fillStyle = '#ff5d55';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(0, r * 0.72);
+    ctx.lineTo(r * 0.24, 0);
+    ctx.lineTo(-r * 0.24, 0);
+    ctx.closePath();
+    ctx.fillStyle = '#dce9f5';
+    ctx.fill();
+
+    ctx.font = `700 ${Math.round(10 * dpr)}px "Fredoka", system-ui, sans-serif`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', 0, -r * 0.96);
+    ctx.restore();
+  }
+
+  private selectMapLandmark(lm: LandmarkDef | null): void {
+    this.selectedMapLandmark = lm;
+    if (!lm) {
+      this.worldMapCard.classList.remove('is-visible');
+      this.worldMapCard.setAttribute('aria-hidden', 'true');
+      return;
+    }
+    this.worldMapCard.querySelector('#map-card-zone')!.textContent = lm.zone;
+    this.worldMapCard.querySelector('#map-card-title')!.textContent = lm.title;
+    this.worldMapCard.querySelector('#map-card-subtitle')!.textContent = lm.subtitle;
+    this.worldMapCard.querySelector('#map-card-desc')!.textContent = lm.description;
+    this.worldMapCard.classList.add('is-visible');
+    this.worldMapCard.setAttribute('aria-hidden', 'false');
+    this.renderFullWorldMap();
+  }
+
+  private hitTestMapLandmark(canvasX: number, canvasY: number): LandmarkDef | null {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const hitRadius = 20 * dpr;
+    let best: LandmarkDef | null = null;
+    let bestD = hitRadius;
+    for (const lm of this.landmarks) {
+      const [lx, ly] = this.worldToFullMap(lm.position[0], lm.position[2]);
+      const d = Math.hypot(canvasX - lx, canvasY - ly);
+      if (d < bestD) {
+        best = lm;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  private bindWorldMapUi(root: HTMLElement): void {
+    const openMap = () => this.toggleWorldMap(true);
+    const closeMap = () => this.toggleWorldMap(false);
+
+    this.minimapWrap.addEventListener('click', openMap);
+    this.worldMapBtn.addEventListener('click', () => this.toggleWorldMap());
+    root.querySelector('#btn-world-map-close')!.addEventListener('click', closeMap);
+    root.querySelector('#world-map-backdrop')!.addEventListener('click', closeMap);
+    root.querySelector('#btn-map-card-close')!.addEventListener('click', () => this.selectMapLandmark(null));
+
+    root.querySelector('#btn-map-teleport')!.addEventListener('click', () => {
+      if (!this.selectedMapLandmark) return;
+      const lm = this.selectedMapLandmark;
+      this.toggleWorldMap(false);
+      this.actions.onTeleport(lm);
+    });
+    root.querySelector('#btn-map-inspect')!.addEventListener('click', () => {
+      if (!this.selectedMapLandmark) return;
+      const lm = this.selectedMapLandmark;
+      this.toggleWorldMap(false);
+      this.actions.onInspectLandmark(lm);
+    });
+
+    const applyZoom = (nextZoom: number) => {
+      this.mapZoom = THREE.MathUtils.clamp(nextZoom, 0.95, 3.2);
+      this.worldMapZoomLabel.textContent = `${Math.round(this.mapZoom * 100)}%`;
+      this.renderFullWorldMap();
+    };
+
+    root.querySelector('#btn-map-zoom-in')!.addEventListener('click', () => applyZoom(this.mapZoom * 1.25));
+    root.querySelector('#btn-map-zoom-out')!.addEventListener('click', () => applyZoom(this.mapZoom / 1.25));
+    root.querySelector('#btn-map-reset')!.addEventListener('click', () => {
+      this.mapPanX = 0;
+      this.mapPanY = 0;
+      applyZoom(1.12);
+    });
+    root.querySelector('#btn-map-center')!.addEventListener('click', () => {
+      const targetZoom = Math.max(this.mapZoom, 1.85);
+      this.mapZoom = targetZoom;
+      this.worldMapZoomLabel.textContent = `${Math.round(this.mapZoom * 100)}%`;
+      const { drawSize } = this.getFullMapTransform();
+      const nx = (this.lastPlayerPos.x - this.mapBounds.minX) / (this.mapBounds.maxX - this.mapBounds.minX);
+      const nz = (this.lastPlayerPos.z - this.mapBounds.minZ) / (this.mapBounds.maxZ - this.mapBounds.minZ);
+      this.mapPanX = (0.5 - nx) * drawSize;
+      this.mapPanY = (0.5 - nz) * drawSize;
+      this.renderFullWorldMap();
+    });
+
+    const toCanvasCoords = (e: PointerEvent | MouseEvent | WheelEvent): [number, number] => {
+      const rect = this.worldMapCanvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      return [(e.clientX - rect.left) * dpr, (e.clientY - rect.top) * dpr];
+    };
+
+    this.worldMapCanvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+        applyZoom(this.mapZoom * factor);
+      },
+      { passive: false }
+    );
+
+    this.worldMapCanvas.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      this.mapDragging = true;
+      this.mapDragMoved = false;
+      this.mapDragLastX = e.clientX;
+      this.mapDragLastY = e.clientY;
+      this.worldMapCanvas.setPointerCapture(e.pointerId);
+    });
+
+    this.worldMapCanvas.addEventListener('pointermove', (e) => {
+      const [cx, cy] = toCanvasCoords(e);
+      const [wx, wz] = this.fullMapToWorld(cx, cy);
+      this.worldMapCoordsLabel.textContent = `X ${wx.toFixed(1)}   Z ${wz.toFixed(1)}`;
+
+      if (this.mapDragging) {
+        const dx = e.clientX - this.mapDragLastX;
+        const dy = e.clientY - this.mapDragLastY;
+        if (Math.hypot(dx, dy) > 3) this.mapDragMoved = true;
+        this.mapDragLastX = e.clientX;
+        this.mapDragLastY = e.clientY;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        this.mapPanX += dx * dpr;
+        this.mapPanY += dy * dpr;
+        this.renderFullWorldMap();
+        return;
+      }
+
+      const hit = this.hitTestMapLandmark(cx, cy);
+      if (hit?.id !== this.hoveredLandmark?.id) {
+        this.hoveredLandmark = hit;
+        this.worldMapCanvas.style.cursor = hit ? 'pointer' : 'grab';
+        this.renderFullWorldMap();
+      }
+    });
+
+    this.worldMapCanvas.addEventListener('pointerup', (e) => {
+      if (!this.mapDragging) return;
+      this.mapDragging = false;
+      if (!this.mapDragMoved) {
+        const [cx, cy] = toCanvasCoords(e);
+        const hit = this.hitTestMapLandmark(cx, cy);
+        this.selectMapLandmark(hit);
+      }
+    });
+
+    this.worldMapCanvas.addEventListener('dblclick', (e) => {
+      const [cx, cy] = toCanvasCoords(e);
+      const hit = this.hitTestMapLandmark(cx, cy);
+      if (hit) {
+        this.toggleWorldMap(false);
+        this.actions.onTeleport(hit);
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      if (this.worldMapOpen) {
+        this.renderFullWorldMap();
+      }
+    });
   }
 
   private populateDrawer(container: HTMLElement, discovered: Set<string>): void {
@@ -428,6 +922,19 @@ export class HudAndModal {
   }
 
   private bindUi(root: HTMLElement): void {
+    const btnBackPortfolio = root.querySelector('#btn-back-portfolio');
+    btnBackPortfolio?.addEventListener('click', () => {
+      if (this.worldMapOpen) this.toggleWorldMap(false);
+      if (this.drawerOpen) {
+        this.drawerOpen = false;
+        this.drawer.classList.remove('is-open');
+      }
+      if (this.animPanelOpen) this.toggleAnimPanel(false);
+      if (this.freeCamEnabled) this.toggleFreeCam(false);
+      this.closeModal();
+      this.actions.onReturnToPortfolio?.();
+    });
+
     const btnDrawer = root.querySelector('#btn-map-drawer')!;
     const btnDrawerClose = root.querySelector('#btn-drawer-close')!;
     const btnOverview = root.querySelector('#btn-overview') as HTMLButtonElement;
@@ -561,11 +1068,14 @@ export class HudAndModal {
     });
 
     window.addEventListener('keydown', (e) => {
+      if (document.body.classList.contains('is-portfolio-mode')) return;
       if (document.activeElement === this.animSearchEl) return;
       if (e.code === 'KeyP') {
         this.toggleAnimPanel();
       } else if (e.code === 'KeyC') {
         this.toggleFreeCam();
+      } else if (e.code === 'KeyM') {
+        this.toggleWorldMap();
       }
     });
   }

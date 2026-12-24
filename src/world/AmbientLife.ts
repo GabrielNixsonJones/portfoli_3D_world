@@ -202,10 +202,17 @@ export class AmbientLife {
   private buildWaterfallMist(): void {
     const mistTex = this.createMistTexture();
     const spots = [
+      // East Gorge Waterfall
       { x: 30.5, y: -0.6, z: 1.8, s: 15.0, op: 0.44 },
       { x: 27.8, y: -0.5, z: 4.5, s: 13.0, op: 0.36 },
       { x: 33.2, y: -0.5, z: 4.2, s: 13.0, op: 0.36 },
       { x: 30.5, y: 1.2, z: 0.6, s: 11.5, op: 0.32 },
+      // North-West Garden Waterfall Splash Mist
+      { x: -46.5, y: -0.6, z: -80.5, s: 13.5, op: 0.42 },
+      { x: -46.5, y: 0.9, z: -80.5, s: 10.5, op: 0.30 },
+      // North-East Garden Waterfall Splash Mist
+      { x: 45.5, y: -0.6, z: -80.5, s: 13.5, op: 0.42 },
+      { x: 45.5, y: 0.9, z: -80.5, s: 10.5, op: 0.30 },
     ];
     for (let i = 0; i < spots.length; i++) {
       const sp = spots[i];
@@ -271,7 +278,7 @@ export class AmbientLife {
   }
 
   private buildPetals(): THREE.InstancedMesh {
-    const count = 90;
+    const count = 130;
     const geo = new THREE.PlaneGeometry(0.24, 0.16);
     const mat = new THREE.MeshBasicMaterial({
       color: '#ffb7cb',
@@ -282,7 +289,7 @@ export class AmbientLife {
     const mesh = new THREE.InstancedMesh(geo, mat, count);
     for (let i = 0; i < count; i++) {
       this.petalData.push({
-        pos: new THREE.Vector3((Math.random() - 0.5) * 140, 2 + Math.random() * 26, (Math.random() - 0.5) * 130),
+        pos: new THREE.Vector3((Math.random() - 0.5) * 145, 2 + Math.random() * 26, -130 + Math.random() * 225),
         speed: 0.75 + Math.random() * 0.95,
         phase: Math.random() * Math.PI * 2,
         rot: Math.random() * Math.PI,

@@ -7,13 +7,28 @@ import { OceanSystem } from './OceanSystem';
 import { CameraRig, FreeCamInfo } from './CameraRig';
 import { AmbientLife } from './AmbientLife';
 import { PlayerController } from './PlayerController';
+import { TeleportEffect } from './TeleportEffect';
 import { normalizeHour, parseDefaultTimeOfDay, sampleAtmosphere } from './dayNightCycle';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
+export interface MapBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export const WORLD_MAP_BOUNDS: MapBounds = {
+  minX: -118,
+  maxX: 118,
+  minZ: -138,
+  maxZ: 98,
+};
+
 export interface WorldCallbacks {
   onProgress: (ratio: number, label: string) => void;
-  onReady: (clipNames: string[]) => void;
+  onReady: (clipNames: string[], mapSnapshot: HTMLCanvasElement, mapBounds: MapBounds) => void;
   onProximityChange: (landmark: LandmarkDef | null, playerPos: THREE.Vector3) => void;
   onLandmarkSelect: (landmark: LandmarkDef) => void;
 }
@@ -24,6 +39,7 @@ export class WorldApp {
   private readonly cameraRig: CameraRig;
   private readonly ocean: OceanSystem;
   private readonly ambient: AmbientLife;
+  private readonly teleportEffect: TeleportEffect;
   private readonly raycaster = new THREE.Raycaster();
   private readonly clock = new THREE.Clock();
 
@@ -32,6 +48,9 @@ export class WorldApp {
   private activeLandmark: LandmarkDef | null = null;
   private inspectedLandmark: LandmarkDef | null = null;
   private freeCamMode = false;
+  private mapOpen = false;
+  private portfolioMode = true;
+  private isWorldReady = false;
 
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly keyLight: THREE.DirectionalLight;
@@ -77,11 +96,11 @@ export class WorldApp {
     this.keyLight.castShadow = true;
     this.keyLight.shadow.mapSize.set(2048, 2048);
     this.keyLight.shadow.camera.near = 20;
-    this.keyLight.shadow.camera.far = 310;
-    this.keyLight.shadow.camera.left = -105;
-    this.keyLight.shadow.camera.right = 105;
-    this.keyLight.shadow.camera.top = 105;
-    this.keyLight.shadow.camera.bottom = -105;
+    this.keyLight.shadow.camera.far = 420;
+    this.keyLight.shadow.camera.left = -155;
+    this.keyLight.shadow.camera.right = 155;
+    this.keyLight.shadow.camera.top = 155;
+    this.keyLight.shadow.camera.bottom = -155;
     this.keyLight.shadow.bias = -0.0005;
     this.scene.add(this.keyLight);
 
@@ -101,6 +120,11 @@ export class WorldApp {
     addGlow('#ffb660', 8.0, 34, 0, 10.5, -4.0);   // Mid Village Terrace
     addGlow('#58e6ff', 7.5, 28, 30.5, 5.0, 14.0); // Waterfall Lagoon Mist Glow
     addGlow('#ffd184', 9.0, 38, 0, 19.5, -40.0);  // Summit Sanctuary Keep
+    addGlow('#ffba66', 9.0, 34, 0, 14.5, -106.5); // Imperial Red Pavilion
+    addGlow('#ffb660', 7.0, 26, -23.5, 11.8, -97.5); // Garden West Torii
+    addGlow('#ffb660', 6.5, 26, 24.5, 11.8, -100.5); // Garden East Zen Court
+    addGlow('#58e6ff', 6.5, 26, 45.5, 4.5, -80.5);  // NE Garden Waterfall Mist Glow
+    addGlow('#58e6ff', 6.5, 26, -46.5, 4.5, -80.5); // NW Garden Waterfall Mist Glow
 
     this.ocean = new OceanSystem(WORLD_MANIFEST.waterLevel, moonDir);
     this.scene.add(this.ocean.mesh);
@@ -110,6 +134,7 @@ export class WorldApp {
       WORLD_MANIFEST.spawn.position
     );
     this.scene.add(this.ambient.group);
+    this.teleportEffect = new TeleportEffect(this.scene);
     this.applyAtmosphere(this.timeOfDay);
 
     this.bindEvents(canvas);
@@ -141,12 +166,17 @@ export class WorldApp {
   public teleportToLandmark(landmark: LandmarkDef): void {
     this.closeInspection();
     if (!this.player) return;
-    // Offset slightly in front of landmark center so samurai doesn't spawn inside building collider
-    this.player.teleportTo([
+
+    const toPos = this.player.findSafeLanding(
       landmark.position[0],
       landmark.position[1],
-      landmark.position[2] + Math.min(4.2, landmark.radius * 0.55),
-    ]);
+      landmark.position[2]
+    );
+    const fromPos = this.player.position.clone();
+
+    this.teleportEffect.start(fromPos, toPos, () => {
+      this.player?.teleportTo([toPos.x, toPos.y, toPos.z]);
+    });
   }
 
   public setOverviewMode(enabled: boolean): void {
@@ -159,7 +189,43 @@ export class WorldApp {
       this.closeInspection();
     }
     this.cameraRig.setFreeCam(enabled);
-    this.player?.setInputPaused(enabled);
+    this.player?.setInputPaused(enabled || this.mapOpen);
+  }
+
+  public setMapOpen(open: boolean): void {
+    this.mapOpen = open;
+    if (open && this.inspectedLandmark) {
+      this.closeInspection();
+    }
+    this.player?.setInputPaused(open || this.freeCamMode || this.portfolioMode);
+  }
+
+  public get isReady(): boolean {
+    return this.isWorldReady;
+  }
+
+  public get isPortfolioMode(): boolean {
+    return this.portfolioMode;
+  }
+
+  public setPortalProgress(progress: number): void {
+    this.cameraRig.setPortalProgress(progress);
+  }
+
+  public setPortfolioMode(enabled: boolean): void {
+    this.portfolioMode = enabled;
+    if (enabled) {
+      this.closeInspection();
+      if (this.freeCamMode) {
+        this.freeCamMode = false;
+        this.cameraRig.setFreeCam(false);
+      }
+      this.cameraRig.setPortalMode(true);
+      this.player?.setInputPaused(true);
+    } else {
+      this.cameraRig.startWorldEntrySwoop();
+      this.player?.setInputPaused(this.mapOpen || this.freeCamMode);
+    }
   }
 
   public getFreeCamInfo(): FreeCamInfo {
@@ -254,6 +320,7 @@ export class WorldApp {
       'spirit_jade',
       'AnimeSakuraBlossomMat',
       'Nature | face colors',
+      'bamboo_fence_green',
     ]);
 
     worldGltf.scene.traverse((obj) => {
@@ -338,11 +405,69 @@ export class WorldApp {
       WORLD_MANIFEST.waterLevel,
       this.scene
     );
-    this.cameraRig.snapTo(this.player.position);
+    this.player.setInputPaused(this.portfolioMode);
+    if (this.portfolioMode) {
+      this.cameraRig.setPortalMode(true);
+    } else {
+      this.cameraRig.snapTo(this.player.position);
+    }
 
+    // Capture a crisp 1024x1024 top-down orthographic replica of the actual 3D island while preloader is still up
+    this.callbacks.onProgress(0.94, 'Charting the Island Map...');
+    const mapSnapshot = this.captureTopDownMap();
+
+    this.isWorldReady = true;
     this.callbacks.onProgress(1.0, 'Ready to explore');
-    this.callbacks.onReady(this.player.getClipNames());
+    this.callbacks.onReady(this.player.getClipNames(), mapSnapshot, WORLD_MAP_BOUNDS);
     this.animate();
+  }
+
+  private captureTopDownMap(): HTMLCanvasElement {
+    const mapSize = 1024;
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const prevPR = this.renderer.getPixelRatio();
+    const prevFog = this.scene.fog;
+    const prevAmbientVis = this.ambient.group.visible;
+    const prevPlayerVis = this.player ? this.player.group.visible : false;
+
+    // Use crisp sunlit cartographic lighting & hide sky/clouds/player so every roof, stair, bridge & boat reads cleanly
+    this.scene.fog = null;
+    this.ambient.group.visible = false;
+    if (this.player) this.player.group.visible = false;
+    this.applyAtmosphere(11.6);
+    this.ocean.update(0);
+
+    const cx = (WORLD_MAP_BOUNDS.minX + WORLD_MAP_BOUNDS.maxX) * 0.5;
+    const cz = (WORLD_MAP_BOUNDS.minZ + WORLD_MAP_BOUNDS.maxZ) * 0.5;
+    const halfW = (WORLD_MAP_BOUNDS.maxX - WORLD_MAP_BOUNDS.minX) * 0.5;
+    const halfH = (WORLD_MAP_BOUNDS.maxZ - WORLD_MAP_BOUNDS.minZ) * 0.5;
+
+    const ortho = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 1, 500);
+    ortho.position.set(cx, 220, cz);
+    ortho.up.set(0, 0, -1);
+    ortho.lookAt(cx, 0, cz);
+    ortho.updateMatrixWorld();
+
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(mapSize, mapSize, false);
+    this.renderer.render(this.scene, ortho);
+
+    const out = document.createElement('canvas');
+    out.width = mapSize;
+    out.height = mapSize;
+    const ctx = out.getContext('2d')!;
+    ctx.drawImage(this.renderer.domElement, 0, 0, mapSize, mapSize);
+
+    // Restore live runtime lighting, visibility, and viewport size immediately
+    this.scene.fog = prevFog;
+    this.ambient.group.visible = prevAmbientVis;
+    if (this.player) this.player.group.visible = prevPlayerVis;
+    this.applyAtmosphere(this.timeOfDay);
+    this.renderer.setPixelRatio(prevPR);
+    this.renderer.setSize(prevW, prevH, false);
+
+    return out;
   }
 
   private bindEvents(canvas: HTMLCanvasElement): void {
@@ -356,6 +481,7 @@ export class WorldApp {
     canvas.addEventListener('pointerup', (e) => {
       if (
         e.button !== 0 ||
+        this.portfolioMode ||
         this.cameraRig.dragDelta > 8 ||
         this.inspectedLandmark ||
         this.freeCamMode ||
@@ -378,6 +504,7 @@ export class WorldApp {
     });
 
     window.addEventListener('keydown', (e) => {
+      if (this.portfolioMode) return;
       if (e.code === 'KeyE' && this.activeLandmark && !this.inspectedLandmark && !this.freeCamMode) {
         this.inspectLandmark(this.activeLandmark);
       } else if (e.code === 'Escape' && this.inspectedLandmark) {
@@ -400,12 +527,17 @@ export class WorldApp {
     this.ambient.update(elapsed, dt);
 
     if (this.player) {
+      this.teleportEffect.update(dt, this.player.group);
       this.player.update(
         dt,
         this.cameraRig.azimuth,
-        this.inspectedLandmark !== null || this.freeCamMode
+        this.portfolioMode ||
+          this.inspectedLandmark !== null ||
+          this.freeCamMode ||
+          this.mapOpen ||
+          this.teleportEffect.isBlockingInput
       );
-      this.cameraRig.update(this.player.position, dt);
+      this.cameraRig.update(this.teleportEffect.cameraTarget ?? this.player.position, dt);
 
       // Proximity check to landmarks
       let closest: LandmarkDef | null = null;
@@ -421,7 +553,10 @@ export class WorldApp {
         }
       }
       this.activeLandmark = closest;
-      this.callbacks.onProximityChange(this.freeCamMode ? null : closest, this.player.position);
+      this.callbacks.onProximityChange(
+        this.portfolioMode || this.freeCamMode ? null : closest,
+        this.player.position
+      );
     }
 
     this.renderer.render(this.scene, this.cameraRig.camera);
