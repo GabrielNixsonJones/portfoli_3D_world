@@ -34,7 +34,7 @@ export interface JourneyMilestone {
 
 export const PORTFOLIO_PROFILE = {
   nameFirst: 'Gabriel',
-  nameLast: 'Nixon',
+  nameLast: 'Nixson',
   seal: '作品集',
   eyebrow: 'PORTFOLIO',
   disciplines: ['GAME', 'WEB', '3D', 'AI & ML', 'PRODUCT'],

@@ -55,6 +55,9 @@ export class WorldApp {
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly keyLight: THREE.DirectionalLight;
   private readonly rimLight: THREE.DirectionalLight;
+  private readonly heroKeyLight: THREE.PointLight;
+  private readonly heroRimLight: THREE.PointLight;
+  private heroLightIntensity = 1.0;
   private readonly villageGlows: { light: THREE.PointLight; baseIntensity: number }[] = [];
   private readonly shojiMats: THREE.MeshStandardMaterial[] = [];
   private readonly lanternMats: THREE.MeshStandardMaterial[] = [];
@@ -62,6 +65,12 @@ export class WorldApp {
   private readonly waterfallMats: THREE.MeshStandardMaterial[] = [];
   private timeOfDay = parseDefaultTimeOfDay(import.meta.env.VITE_DEFAULT_TIME_OF_DAY);
   private autoCycleTime = false;
+  private timeTween: {
+    startHour: number;
+    deltaHours: number;
+    elapsed: number;
+    duration: number;
+  } | null = null;
 
   private readonly callbacks: WorldCallbacks;
 
@@ -107,6 +116,15 @@ export class WorldApp {
     this.rimLight = new THREE.DirectionalLight('#62a8ff', 0.55);
     this.rimLight.position.set(85, 45, 95);
     this.scene.add(this.rimLight);
+
+    // Majestic showcase lights framing the 3D Samurai on the Moonstone Pier Dais during Hero Awakening
+    this.heroKeyLight = new THREE.PointLight('#ffd28c', 9.5, 16, 1.35);
+    this.heroKeyLight.position.set(-1.7, 3.1, 81.4);
+    this.scene.add(this.heroKeyLight);
+
+    this.heroRimLight = new THREE.PointLight('#ff5670', 7.2, 14, 1.45);
+    this.heroRimLight.position.set(1.9, 2.7, 75.8);
+    this.scene.add(this.heroRimLight);
 
     const addGlow = (col: string, intensity: number, dist: number, x: number, y: number, z: number) => {
       const pt = new THREE.PointLight(col, intensity, dist, 1.5);
@@ -210,6 +228,18 @@ export class WorldApp {
 
   public setPortalProgress(progress: number): void {
     this.cameraRig.setPortalProgress(progress);
+    this.player?.setShowcaseScroll(progress);
+  }
+
+  public setShowcasePointer(nx: number, ny: number): void {
+    this.cameraRig.setShowcasePointer(nx, ny);
+    this.player?.setShowcasePointer(nx, ny);
+  }
+
+  public triggerSamuraiAwakening(): void {
+    if (!this.player || !this.portfolioMode) return;
+    this.player.playAwakeningPose();
+    this.teleportEffect.playAwakeningSwirl(this.player.position);
   }
 
   public setPortfolioMode(enabled: boolean): void {
@@ -222,7 +252,9 @@ export class WorldApp {
       }
       this.cameraRig.setPortalMode(true);
       this.player?.setInputPaused(true);
+      this.player?.setShowcaseMode(true, true);
     } else {
+      this.player?.setShowcaseMode(false);
       this.cameraRig.startWorldEntrySwoop();
       this.player?.setInputPaused(this.mapOpen || this.freeCamMode);
     }
@@ -237,11 +269,33 @@ export class WorldApp {
   }
 
   public setTimeOfDay(hour: number): void {
+    this.timeTween = null;
     this.timeOfDay = normalizeHour(hour);
     this.applyAtmosphere(this.timeOfDay);
   }
 
+  public animateTimeOfDay(targetHour: number, durationMs = 1150, withSakuraSwirl = false): void {
+    const start = normalizeHour(this.timeOfDay);
+    const target = normalizeHour(targetHour);
+    let delta = ((target - start + 36) % 24) - 12;
+    if (Math.abs(delta) < 0.05) {
+      this.setTimeOfDay(target);
+      return;
+    }
+    this.autoCycleTime = false;
+    this.timeTween = {
+      startHour: start,
+      deltaHours: delta,
+      elapsed: 0,
+      duration: Math.max(0.25, durationMs / 1000),
+    };
+    if (withSakuraSwirl && this.player && this.portfolioMode) {
+      this.teleportEffect.playAwakeningSwirl(this.player.position);
+    }
+  }
+
   public setAutoCycleTime(enabled: boolean): void {
+    if (enabled) this.timeTween = null;
     this.autoCycleTime = enabled;
   }
 
@@ -407,6 +461,7 @@ export class WorldApp {
     );
     this.player.setInputPaused(this.portfolioMode);
     if (this.portfolioMode) {
+      this.player.setShowcaseMode(true, true);
       this.cameraRig.setPortalMode(true);
     } else {
       this.cameraRig.snapTo(this.player.position);
@@ -518,13 +573,30 @@ export class WorldApp {
     const dt = this.clock.getDelta();
     const elapsed = this.clock.elapsedTime;
 
-    if (this.autoCycleTime) {
+    if (this.timeTween) {
+      this.timeTween.elapsed += Math.min(dt, 0.05);
+      const u = THREE.MathUtils.clamp(this.timeTween.elapsed / this.timeTween.duration, 0, 1);
+      // Quintic smootherstep for silky sunrise/sunset sky glide
+      const ease = u * u * u * (u * (u * 6 - 15) + 10);
+      this.timeOfDay = normalizeHour(this.timeTween.startHour + this.timeTween.deltaHours * ease);
+      this.applyAtmosphere(this.timeOfDay);
+      if (u >= 1) {
+        this.timeTween = null;
+      }
+    } else if (this.autoCycleTime) {
       this.timeOfDay = normalizeHour(this.timeOfDay + dt * 0.45);
       this.applyAtmosphere(this.timeOfDay);
     }
 
     this.ocean.update(elapsed);
     this.ambient.update(elapsed, dt);
+
+    // Smoothly blend hero showcase armor lights (dramatic rim/key at night, subtle natural fill by day)
+    const nightBoost = 0.25 + 0.75 * sampleAtmosphere(this.timeOfDay).nightFactor;
+    const targetHeroGlow = (this.portfolioMode ? 1.0 : 0.14) * nightBoost;
+    this.heroLightIntensity += (targetHeroGlow - this.heroLightIntensity) * (1.0 - Math.exp(-4.0 * Math.min(dt, 0.05)));
+    this.heroKeyLight.intensity = 9.5 * this.heroLightIntensity;
+    this.heroRimLight.intensity = 7.2 * this.heroLightIntensity;
 
     if (this.player) {
       this.teleportEffect.update(dt, this.player.group);

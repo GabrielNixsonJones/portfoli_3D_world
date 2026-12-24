@@ -3,6 +3,54 @@ import { MeshBVH } from 'three-mesh-bvh';
 
 export type AnimState = string;
 
+interface EyeColorPalette {
+  core: string;
+  main: string;
+  outer: string;
+  spriteTint: string;
+  light: string;
+}
+
+function resolveSamuraiEyePalette(raw: string | undefined): EyeColorPalette {
+  const key = (raw ?? 'cyan').trim().toLowerCase();
+  if (key === 'amber' || key === 'gold' || key === 'orange' || key === 'image') {
+    // Warm glowing amber-gold matching the mecha-samurai eyes in the reference artwork
+    return {
+      core: '#fff5d1',
+      main: '#ffae24',
+      outer: '#ff6a00',
+      spriteTint: '#ffbe45',
+      light: '#ff9d1c',
+    };
+  }
+  if (key === 'cyan' || key === 'blue' || key === 'cyan-blue' || key === '') {
+    return {
+      core: '#dcffff',
+      main: '#00eeff',
+      outer: '#0096ff',
+      spriteTint: '#4cf4ff',
+      light: '#00e8ff',
+    };
+  }
+  // Custom hex / CSS color support: derive harmonious bright core + deep outer halo
+  const base = new THREE.Color();
+  try {
+    base.set(key);
+  } catch {
+    return resolveSamuraiEyePalette('cyan');
+  }
+  const core = base.clone().lerp(new THREE.Color('#ffffff'), 0.78);
+  const outer = base.clone().multiplyScalar(0.68);
+  const spriteTint = base.clone().lerp(new THREE.Color('#ffffff'), 0.25);
+  return {
+    core: `#${core.getHexString()}`,
+    main: `#${base.getHexString()}`,
+    outer: `#${outer.getHexString()}`,
+    spriteTint: `#${spriteTint.getHexString()}`,
+    light: `#${base.getHexString()}`,
+  };
+}
+
 const CORE_CLIPS = ['Idle', 'IdleLook', 'Walk', 'Run', 'Jump', 'JumpRun', 'Emote'];
 
 export interface PreviewInfo {
@@ -46,6 +94,20 @@ export class PlayerController {
   private jumpLockTimer = 0;
   private emoteLockTimer = 0;
   private inputPaused = false;
+  private showcaseMode = false;
+  private showcasePointerX = 0;
+  private showcasePointerY = 0;
+  private showcaseScrollProgress = 0;
+  private showcaseSmoothPointerX = 0;
+  private showcaseSmoothPointerY = 0;
+  private headBone: THREE.Object3D | null = null;
+  private spineBone: THREE.Object3D | null = null;
+  private eyeGlowMat: THREE.MeshStandardMaterial | null = null;
+  private readonly eyePalette: EyeColorPalette = resolveSamuraiEyePalette(import.meta.env.VITE_SAMURAI_EYE_COLOR);
+  private readonly eyeFlareSprites: { sprite: THREE.Sprite; baseScaleX: number; baseScaleY: number }[] = [];
+  private eyeLight: THREE.PointLight | null = null;
+  private readonly spawnPosition = new THREE.Vector3();
+  private readonly spawnYaw: number;
 
   private readonly walkBvh: MeshBVH;
   private readonly obsBvh: MeshBVH;
@@ -75,11 +137,36 @@ export class PlayerController {
     this.obsBvh = obsBvh;
     this.waterLevel = waterLevel;
     this.yaw = spawnYaw;
+    this.spawnYaw = spawnYaw;
+    this.spawnPosition.set(spawnPos[0], spawnPos[1], spawnPos[2]);
 
+    let eyeMesh: THREE.Mesh | null = null;
     samuraiScene.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
-        child.castShadow = true;
-        child.receiveShadow = true;
+        const mesh = child as THREE.Mesh;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if (m && m.name === 'SamuraiEyesCyanGlow' && 'emissive' in m) {
+            const std = m as THREE.MeshStandardMaterial;
+            std.color.set(this.eyePalette.core);
+            std.emissive.set(this.eyePalette.main);
+            std.emissiveIntensity = 3.8;
+            std.roughness = 0.08;
+            std.metalness = 0.0;
+            std.toneMapped = false;
+            std.needsUpdate = true;
+            this.eyeGlowMat = std;
+            eyeMesh = mesh;
+          }
+        }
+      }
+      const lower = child.name.toLowerCase();
+      if (!this.headBone && (lower === 'head' || lower.endsWith('head') || lower.includes('head_')) && !lower.includes('headtop') && !lower.includes('end')) {
+        this.headBone = child;
+      } else if (!this.spineBone && (lower.includes('spine2') || lower.includes('chest') || lower.includes('upperchest'))) {
+        this.spineBone = child;
       }
     });
 
@@ -87,6 +174,8 @@ export class PlayerController {
     this.position.set(spawnPos[0], spawnPos[2] !== undefined ? spawnPos[1] : 1.0, spawnPos[2]);
     this.group.position.copy(this.position);
     scene.add(this.group);
+
+    this.attachCyanEyeGlowRig(eyeMesh);
 
     // Click-to-move ground ripple ring
     const ringGeo = new THREE.RingGeometry(0.38, 0.54, 28);
@@ -333,6 +422,45 @@ export class PlayerController {
     }
   }
 
+  public setShowcaseMode(enabled: boolean, resetToDais = false): void {
+    this.showcaseMode = enabled;
+    if (enabled) {
+      this.clickTarget = null;
+      this.currentSpeed = 0;
+      this.verticalVel = 0;
+      this.isGrounded = true;
+      if (resetToDais) {
+        this.position.copy(this.spawnPosition);
+        this.snapToGround();
+        this.group.position.copy(this.position);
+      }
+      // Face slightly toward viewer's left (toward the hero title) like the sumi-e samurai painting
+      this.yaw = -0.52;
+      this.group.rotation.set(0, this.yaw, 0, 'YXZ');
+      this.transitionTo('Idle', 0.25);
+    } else {
+      // Smoothly face North toward the Harbor Torii when entering playable exploration
+      this.yaw = this.spawnYaw;
+      this.group.rotation.set(0, this.yaw, 0, 'YXZ');
+    }
+  }
+
+  public setShowcasePointer(nx: number, ny: number): void {
+    this.showcasePointerX = THREE.MathUtils.clamp(nx, -1, 1);
+    this.showcasePointerY = THREE.MathUtils.clamp(ny, -1, 1);
+  }
+
+  public setShowcaseScroll(progress: number): void {
+    this.showcaseScrollProgress = THREE.MathUtils.clamp(progress, 0, 1);
+  }
+
+  public playAwakeningPose(): void {
+    if (!this.showcaseMode) return;
+    // Stay proudly in the folded-arms Idle loop during the majestic Hero Awakening
+    this.idleTimer = 0;
+    this.transitionTo('Idle', 0.25);
+  }
+
   public triggerJump(): void {
     if (this.inputPaused || this.previewMode) return;
     if (!this.isGrounded || this.jumpLockTimer > 0) return;
@@ -368,10 +496,55 @@ export class PlayerController {
   public update(dt: number, cameraAzimuth: number, paused: boolean): void {
     const safeDt = Math.min(dt, 0.05);
 
+    // Subtle living cyan-blue sovereign eye pulse across all modes (Showcase, Gameplay, Preview)
+    const eyePulse = 0.88 + 0.14 * Math.sin(performance.now() * 0.0022);
+    if (this.eyeGlowMat) {
+      this.eyeGlowMat.emissiveIntensity = 3.6 * eyePulse;
+    }
+    for (const item of this.eyeFlareSprites) {
+      item.sprite.scale.set(item.baseScaleX * (0.94 + 0.08 * eyePulse), item.baseScaleY * (0.94 + 0.08 * eyePulse), 1);
+      (item.sprite.material as THREE.SpriteMaterial).opacity = 0.78 * eyePulse;
+    }
+    if (this.eyeLight) {
+      this.eyeLight.intensity = 1.45 * eyePulse;
+    }
+
     if (this.previewMode) {
       this.mixer.update(safeDt);
       this.group.position.copy(this.position);
       this.group.rotation.y = this.yaw;
+      return;
+    }
+
+    if (this.showcaseMode) {
+      const lookSmooth = 1.0 - Math.exp(-5.5 * safeDt);
+      this.showcaseSmoothPointerX += (this.showcasePointerX - this.showcaseSmoothPointerX) * lookSmooth;
+      this.showcaseSmoothPointerY += (this.showcasePointerY - this.showcaseSmoothPointerY) * lookSmooth;
+
+      // Face visitor with three-quarter poise during Hero/Craft/Works, then gracefully turn toward Torii Gate at Portal end
+      const turnT = THREE.MathUtils.smoothstep(this.showcaseScrollProgress, 0.78, 0.99);
+      const heroBaseYaw = -0.52 + this.showcaseSmoothPointerX * 0.24;
+      const desiredYaw = THREE.MathUtils.lerp(heroBaseYaw, this.spawnYaw, turnT);
+      let diff = desiredYaw - this.yaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.yaw += diff * (1.0 - Math.exp(-6.0 * safeDt));
+
+      this.transitionTo('Idle', 0.3);
+      this.mixer.update(safeDt);
+
+      // Subtle Sougen-style head & upper-torso cursor tracking (fades out as samurai turns toward Torii)
+      const trackWeight = 1.0 - turnT;
+      if (this.headBone && trackWeight > 0.01) {
+        this.headBone.rotation.y += this.showcaseSmoothPointerX * 0.32 * trackWeight;
+        this.headBone.rotation.x += this.showcaseSmoothPointerY * 0.14 * trackWeight;
+      }
+      if (this.spineBone && trackWeight > 0.01) {
+        this.spineBone.rotation.y += this.showcaseSmoothPointerX * 0.12 * trackWeight;
+      }
+
+      this.group.position.copy(this.position);
+      this.group.rotation.set(0, this.yaw, 0, 'YXZ');
       return;
     }
 
@@ -539,6 +712,128 @@ export class PlayerController {
     this.mixer.update(safeDt);
     this.group.position.copy(this.position);
     this.group.rotation.set(this.sprintLean, this.yaw, 0, 'YXZ');
+  }
+
+  private attachCyanEyeGlowRig(eyeMesh: THREE.Mesh | null): void {
+    if (!this.headBone) return;
+    this.group.updateMatrixWorld(true);
+
+    // Derive exact world-space Left/Right eye centers directly from the exported SamuraiEyesCyanGlow vertices
+    const leftSum = new THREE.Vector3();
+    const rightSum = new THREE.Vector3();
+    let leftCount = 0;
+    let rightCount = 0;
+
+    if (eyeMesh && eyeMesh.geometry.attributes.position) {
+      const posAttr = eyeMesh.geometry.attributes.position;
+      const vLocal = new THREE.Vector3();
+      const vWorld = new THREE.Vector3();
+      const groupInv = this.group.matrixWorld.clone().invert();
+      for (let i = 0; i < posAttr.count; i++) {
+        vLocal.fromBufferAttribute(posAttr, i);
+        vWorld.copy(vLocal).applyMatrix4(eyeMesh.matrixWorld);
+        const rel = vWorld.clone().applyMatrix4(groupInv);
+        if (rel.x >= 0) {
+          leftSum.add(vWorld);
+          leftCount++;
+        } else {
+          rightSum.add(vWorld);
+          rightCount++;
+        }
+      }
+    }
+
+    const headWorldScale = new THREE.Vector3();
+    this.headBone.getWorldScale(headWorldScale);
+    const invScale = 1 / Math.max(0.001, (headWorldScale.x + headWorldScale.y + headWorldScale.z) / 3);
+
+    // Compute eye positions in headBone local space (fallback to measured Blender coordinates if needed)
+    let leftHeadLocal: THREE.Vector3;
+    let rightHeadLocal: THREE.Vector3;
+    if (leftCount > 0 && rightCount > 0) {
+      leftSum.divideScalar(leftCount);
+      rightSum.divideScalar(rightCount);
+      // Push 1.4cm forward along face normal (+Z in model/group space) so soft glow sits cleanly over lenses
+      const fwdWorld = new THREE.Vector3(0, 0, 0.014).applyQuaternion(this.group.quaternion);
+      leftHeadLocal = this.headBone.worldToLocal(leftSum.clone().add(fwdWorld));
+      rightHeadLocal = this.headBone.worldToLocal(rightSum.clone().add(fwdWorld));
+    } else {
+      leftHeadLocal = new THREE.Vector3(0.036 * invScale, 0.105 * invScale, 0.115 * invScale);
+      rightHeadLocal = new THREE.Vector3(-0.036 * invScale, 0.105 * invScale, 0.115 * invScale);
+    }
+
+    const glowTex = this.createEyeGlowTexture(this.eyePalette);
+    const spriteW = 0.115 * invScale;
+    const spriteH = 0.068 * invScale;
+
+    for (const localPos of [leftHeadLocal, rightHeadLocal]) {
+      const mat = new THREE.SpriteMaterial({
+        map: glowTex,
+        color: this.eyePalette.spriteTint,
+        transparent: true,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.position.copy(localPos);
+      sprite.scale.set(spriteW, spriteH, 1);
+      sprite.renderOrder = 12;
+      this.headBone.add(sprite);
+      this.eyeFlareSprites.push({ sprite, baseScaleX: spriteW, baseScaleY: spriteH });
+    }
+
+    // Subtle localized reflection light illuminating his golden mask cheeks & kabuto rim
+    const midLocal = leftHeadLocal.clone().add(rightHeadLocal).multiplyScalar(0.5);
+    const midWorld = this.headBone.localToWorld(midLocal.clone());
+    const lightFwd = new THREE.Vector3(0, 0, 0.06).applyQuaternion(this.group.quaternion);
+    const lightLocal = this.headBone.worldToLocal(midWorld.add(lightFwd));
+    const eyePt = new THREE.PointLight(this.eyePalette.light, 1.45, 1.5, 2.0);
+    eyePt.position.copy(lightLocal);
+    this.headBone.add(eyePt);
+    this.eyeLight = eyePt;
+  }
+
+  private createEyeGlowTexture(palette: EyeColorPalette): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d')!;
+    ctx.clearRect(0, 0, 128, 128);
+
+    const toRgba = (hex: string, a: number): string => {
+      const col = new THREE.Color(hex);
+      return `rgba(${Math.round(col.r * 255)}, ${Math.round(col.g * 255)}, ${Math.round(col.b * 255)}, ${a})`;
+    };
+
+    // Wide soft outer aura
+    const outer = ctx.createRadialGradient(64, 64, 2, 64, 64, 60);
+    outer.addColorStop(0.0, toRgba(palette.core, 0.96));
+    outer.addColorStop(0.24, toRgba(palette.main, 0.74));
+    outer.addColorStop(0.54, toRgba(palette.outer, 0.28));
+    outer.addColorStop(1.0, toRgba(palette.outer, 0.0));
+    ctx.fillStyle = outer;
+    ctx.fillRect(0, 0, 128, 128);
+
+    // Crisp horizontal samurai eye-slit flare streak
+    ctx.save();
+    ctx.translate(64, 64);
+    ctx.scale(1.0, 0.34);
+    const slit = ctx.createRadialGradient(0, 0, 1, 0, 0, 52);
+    slit.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+    slit.addColorStop(0.35, toRgba(palette.spriteTint, 0.88));
+    slit.addColorStop(1.0, toRgba(palette.main, 0.0));
+    ctx.fillStyle = slit;
+    ctx.beginPath();
+    ctx.arc(0, 0, 52, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
   }
 
   private transitionTo(next: AnimState, fadeDuration: number): void {

@@ -94,6 +94,7 @@ export class TeleportEffect {
 
   private cachedMats: CachedMatState[] | null = null;
   private active = false;
+  private effectMode: 'teleport' | 'awaken' = 'teleport';
   private elapsed = 0;
   private didTeleport = false;
   private didDepartBurst = false;
@@ -249,12 +250,83 @@ export class TeleportEffect {
   }
 
   public get isBlockingInput(): boolean {
-    return this.active && this.elapsed < T_CONTROL_BACK;
+    return this.active && this.effectMode === 'teleport' && this.elapsed < T_CONTROL_BACK;
   }
 
   public get cameraTarget(): THREE.Vector3 | null {
-    if (!this.active || this.elapsed >= T_CONTROL_BACK) return null;
+    if (!this.active || this.effectMode !== 'teleport' || this.elapsed >= T_CONTROL_BACK) return null;
     return this.camTarget;
+  }
+
+  /**
+   * Majestic 3D sakura & golden-chi awakening swirl around the Samurai on the Moonstone Pier Dais
+   * synchronized with the 2D sumi-e painting wash-away reveal.
+   */
+  public playAwakeningSwirl(center: THREE.Vector3): void {
+    this.effectMode = 'awaken';
+    this.fromPos.copy(center);
+    this.toPos.copy(center);
+    this.elapsed = 0;
+    this.active = true;
+    this.onMidpointTeleport = null;
+    this.group.visible = true;
+
+    this.departRippleInner.position.set(center.x, center.y + 0.12, center.z);
+    this.departRippleOuter.position.set(center.x, center.y + 0.10, center.z);
+    this.arriveRippleInner.visible = false;
+    this.arriveRippleOuter.visible = false;
+    this.departBloom.position.set(center.x, center.y + 1.35, center.z);
+    this.arriveBloom.visible = false;
+
+    for (let i = 0; i < MAX_PETALS; i++) {
+      const p = this.petals[i];
+      p.age = 0;
+      p.phase = Math.random() * Math.PI * 2;
+      p.baseScale = 0.68 + Math.random() * 0.92;
+      p.flutterFreq = 2.1 + Math.random() * 2.4;
+      p.flutterAmp = 0.45 + Math.random() * 0.85;
+      p.rot.set(Math.random() * Math.PI * 2, Math.random() * Math.PI * 2, Math.random() * Math.PI * 2);
+      p.rotVel.set((Math.random() - 0.5) * 5.2, (Math.random() - 0.5) * 5.2, (Math.random() - 0.5) * 5.2);
+
+      if (i < 260) {
+        p.mode = 'burst';
+        p.active = true;
+        p.life = 2.4 + Math.random() * 1.4;
+        p.drag = 1.45 + Math.random() * 1.25;
+        p.gravity = 0.28 + Math.random() * 0.36;
+        p.groundY = center.y + 0.06;
+        const a = Math.random() * Math.PI * 2;
+        const r = 0.35 + Math.random() * 2.1;
+        const h = 0.1 + Math.random() * 2.6;
+        p.pos.set(center.x + Math.cos(a) * r, center.y + h, center.z + Math.sin(a) * r);
+        // Sweeping diagonal-swirl breeze passing right-to-left across the samurai
+        const swirl = 2.2 + Math.random() * 2.8;
+        p.vel.set(
+          -Math.sin(a) * swirl - (1.4 + Math.random() * 2.2),
+          0.45 + Math.random() * 1.5,
+          Math.cos(a) * swirl * 0.75 + (Math.random() - 0.5) * 1.2
+        );
+      } else {
+        p.active = false;
+        p.pos.set(0, -500, 0);
+      }
+    }
+
+    for (let i = 0; i < MAX_MOTES; i++) {
+      const m = this.motes[i];
+      if (i < 64) {
+        m.active = true;
+        m.age = 0;
+        m.life = 1.6 + Math.random() * 1.2;
+        const a = Math.random() * Math.PI * 2;
+        const r = 0.25 + Math.random() * 1.8;
+        m.pos.set(center.x + Math.cos(a) * r, center.y + 0.3 + Math.random() * 2.1, center.z + Math.sin(a) * r);
+        m.vel.set(Math.cos(a) * (0.8 + Math.random() * 1.6) - 0.8, 0.8 + Math.random() * 1.6, Math.sin(a) * (0.8 + Math.random() * 1.4));
+      } else {
+        m.active = false;
+        m.pos.set(0, -500, 0);
+      }
+    }
   }
 
   public start(
@@ -262,6 +334,7 @@ export class TeleportEffect {
     to: THREE.Vector3,
     onMidpointTeleport: () => void
   ): void {
+    this.effectMode = 'teleport';
     this.fromPos.copy(from);
     this.toPos.copy(to);
 
@@ -478,6 +551,92 @@ export class TeleportEffect {
     const safeDt = Math.min(dt, 0.05);
     this.elapsed += safeDt;
     const t = this.elapsed;
+
+    if (this.effectMode === 'awaken') {
+      // Gentle golden-sakura armor aura shimmer as the samurai emerges from the painted mist
+      const glow = t < 0.28 ? t / 0.28 : Math.max(0, 1 - (t - 0.28) / 1.15);
+      this.applySamuraiDissolve(playerGroup, 1.0, glow * glow * 0.72);
+
+      this.updateRipple(this.departRippleInner, t, 0.95, 9.5, 0.56);
+      this.updateRipple(this.departRippleOuter, t - 0.08, 1.25, 14.0, 0.36);
+      this.updateBloomSprite(this.departBloom, t, 0.0, 1.05, 4.6);
+
+      this.flashLight.position.set(this.fromPos.x, this.fromPos.y + 1.5, this.fromPos.z + 0.6);
+      this.flashLight.intensity = glow * glow * 11.0;
+
+      for (let i = 0; i < MAX_PETALS; i++) {
+        const p = this.petals[i];
+        let drawScale = 0;
+        if (p.active) {
+          p.age += safeDt;
+          if (p.age < p.life) {
+            const damp = Math.exp(-p.drag * safeDt);
+            p.vel.x *= damp;
+            p.vel.z *= damp;
+            p.vel.y = p.vel.y * Math.exp(-p.drag * 0.75 * safeDt) - p.gravity * safeDt;
+            p.pos.x += (p.vel.x + Math.sin(t * p.flutterFreq + p.phase) * p.flutterAmp) * safeDt;
+            p.pos.z += (p.vel.z + Math.cos(t * p.flutterFreq * 0.8 + p.phase) * p.flutterAmp * 0.75) * safeDt;
+            p.pos.y += p.vel.y * safeDt;
+            if (p.pos.y < p.groundY) {
+              p.pos.y = p.groundY;
+              p.vel.multiplyScalar(0.35);
+            }
+            p.rot.x += p.rotVel.x * safeDt;
+            p.rot.y += p.rotVel.y * safeDt;
+            p.rot.z += p.rotVel.z * safeDt;
+            const fadeIn = Math.min(1, p.age / 0.16);
+            const fadeOut = p.age > p.life - 0.65 ? Math.max(0, (p.life - p.age) / 0.65) : 1;
+            drawScale = p.baseScale * fadeIn * fadeOut;
+          }
+        }
+        if (drawScale > 0.005) {
+          this.dummy.position.copy(p.pos);
+          this.dummy.rotation.copy(p.rot);
+          this.dummy.scale.setScalar(drawScale);
+        } else {
+          this.dummy.position.set(0, -500, 0);
+          this.dummy.scale.setScalar(0.0001);
+        }
+        this.dummy.updateMatrix();
+        this.petalsMesh.setMatrixAt(i, this.dummy.matrix);
+      }
+      this.petalsMesh.instanceMatrix.needsUpdate = true;
+
+      for (let i = 0; i < MAX_MOTES; i++) {
+        const m = this.motes[i];
+        if (m.active) {
+          m.age += safeDt;
+          if (m.age < m.life) {
+            const damp = Math.exp(-1.5 * safeDt);
+            m.vel.multiplyScalar(damp);
+            m.vel.y += 0.45 * safeDt;
+            m.pos.addScaledVector(m.vel, safeDt);
+            const fade = Math.sin(Math.min(1, m.age / m.life) * Math.PI);
+            this.motePositions[i * 3] = m.pos.x;
+            this.motePositions[i * 3 + 1] = m.pos.y;
+            this.motePositions[i * 3 + 2] = m.pos.z;
+            this.moteColors[i * 3] = 1.0 * fade;
+            this.moteColors[i * 3 + 1] = 0.85 * fade;
+            this.moteColors[i * 3 + 2] = 0.62 * fade;
+          } else {
+            m.active = false;
+            this.motePositions[i * 3 + 1] = -500;
+          }
+        } else {
+          this.motePositions[i * 3 + 1] = -500;
+        }
+      }
+      this.motesPoints.geometry.attributes.position.needsUpdate = true;
+      this.motesPoints.geometry.attributes.color.needsUpdate = true;
+
+      if (t >= 3.9) {
+        this.active = false;
+        this.group.visible = false;
+        this.flashLight.intensity = 0;
+        this.applySamuraiDissolve(playerGroup, 1.0, 0.0);
+      }
+      return;
+    }
 
     // Trigger physics gusts & midpoint coordinate swap cleanly once each
     if (!this.didDepartBurst && t >= T_CHARGE) {

@@ -5,7 +5,12 @@ import { WORLD_MANIFEST, LandmarkDef } from './data/landmarks';
 import { WorldApp } from './world/WorldApp';
 import { MarkersOverlay } from './ui/MarkersOverlay';
 import { HudAndModal } from './ui/HudAndModal';
-import { PortfolioExperience } from './ui/PortfolioExperience';
+import { PortfolioExperience, ThemeMode } from './ui/PortfolioExperience';
+
+function themeForHour(hour: number): ThemeMode {
+  const h = ((hour % 24) + 24) % 24;
+  return h >= 6.8 && h <= 17.6 ? 'light' : 'dark';
+}
 
 const canvas = document.getElementById('world-canvas') as HTMLCanvasElement;
 const markersLayer = document.getElementById('markers-layer') as HTMLElement;
@@ -22,6 +27,17 @@ let world: WorldApp | null = null;
 const portfolio = new PortfolioExperience(portfolioLayer, {
   onPortalProgress: (progress) => {
     world?.setPortalProgress(progress);
+  },
+  onShowcasePointer: (nx, ny) => {
+    world?.setShowcasePointer(nx, ny);
+  },
+  onSamuraiAwaken: () => {
+    world?.triggerSamuraiAwakening();
+  },
+  onToggleTheme: (theme, durationMs) => {
+    const targetHour = theme === 'light' ? 12.5 : 22.0;
+    world?.animateTimeOfDay(targetHour, durationMs, true);
+    hud.setTimeDisplay(targetHour, false);
   },
   onEnterWorld: (landmarkId) => {
     document.body.classList.remove('is-portfolio-mode');
@@ -76,6 +92,7 @@ const hud = new HudAndModal(hudLayer, WORLD_MANIFEST.landmarks, {
   },
   onSetTimeOfDay: (hour) => {
     world?.setTimeOfDay(hour);
+    portfolio.syncTheme(themeForHour(hour));
   },
   onToggleAutoCycleTime: (enabled) => {
     world?.setAutoCycleTime(enabled);
@@ -146,6 +163,7 @@ const markers = new MarkersOverlay(markersLayer, WORLD_MANIFEST.landmarks, (lm) 
 });
 
 hud.setTimeDisplay(world.getTimeOfDay(), world.getAutoCycleTime());
+portfolio.syncTheme(themeForHour(world.getTimeOfDay()));
 
 window.addEventListener('keydown', (e) => {
   if (portfolio.isActive) return;
@@ -178,7 +196,9 @@ function uiLoop(): void {
     hud.updateFreeCam(freeCam);
   }
   if (world.getAutoCycleTime()) {
-    hud.setTimeDisplay(world.getTimeOfDay(), true);
+    const h = world.getTimeOfDay();
+    hud.setTimeDisplay(h, true);
+    portfolio.syncTheme(themeForHour(h));
   }
   const heading = world.playerController?.heading ?? WORLD_MANIFEST.spawn.rotationY;
   hud.updateMinimap(latestPlayerPos, heading, discovered);

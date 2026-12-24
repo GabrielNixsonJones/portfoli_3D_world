@@ -34,24 +34,38 @@ export class CameraRig {
   private portalMode = true;
   private portalProgress = 0;
   private portalTargetProgress = 0;
+  private showcasePointerX = 0;
+  private showcasePointerY = 0;
+  private smoothShowcasePtrX = 0;
+  private smoothShowcasePtrY = 0;
   private entrySwoopActive = false;
   private entrySwoopElapsed = 0;
-  private readonly entrySwoopDuration = 0.95;
+  private readonly entrySwoopDuration = (() => {
+    const raw = Number(import.meta.env.VITE_WORLD_ENTRY_SWOOP_MS);
+    return Number.isFinite(raw) && raw >= 150 && raw <= 10000 ? raw / 1000 : 0.95;
+  })();
   private readonly entryStartPos = new THREE.Vector3();
   private readonly entryStartLook = new THREE.Vector3();
-  private readonly portalCamPos = new THREE.Vector3(44, 62, 134);
-  private readonly portalLookAt = new THREE.Vector3(0, 8, 18);
+  private readonly portalCamPos = new THREE.Vector3(-1.05, 2.08, 82.45);
+  private readonly portalLookAt = new THREE.Vector3(-1.12, 1.74, 78.0);
+  // Continuous 5-chapter Sougen-style spline:
+  // 0.00 Hero Portrait (Samurai on right third) -> 0.25 Craft Orbit (Samurai on left)
+  // -> 0.50 Selected Works (Torii wide twilight) -> 0.74 Journey Panorama -> 0.90 Portal Dive -> 1.00 Gameplay Follow
   private readonly portalPosCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(44, 64, 136),
-    new THREE.Vector3(24, 34, 118),
-    new THREE.Vector3(10, 14, 100),
-    new THREE.Vector3(4.2, 6.4, 90.0),
+    new THREE.Vector3(-1.05, 2.08, 82.45),
+    new THREE.Vector3(2.85, 2.28, 81.85),
+    new THREE.Vector3(-6.8, 4.95, 85.8),
+    new THREE.Vector3(22.0, 22.5, 106.5),
+    new THREE.Vector3(7.4, 10.6, 96.4),
+    new THREE.Vector3(4.26, 6.50, 90.04),
   ]);
   private readonly portalLookCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 8.5, 16),
-    new THREE.Vector3(0, 5.0, 44),
-    new THREE.Vector3(0, 3.0, 68),
-    new THREE.Vector3(0, 2.13, 78.0),
+    new THREE.Vector3(-1.12, 1.74, 78.0),
+    new THREE.Vector3(1.32, 1.76, 76.2),
+    new THREE.Vector3(0.4, 3.85, 56.0),
+    new THREE.Vector3(0.0, 6.2, 34.0),
+    new THREE.Vector3(0.0, 2.55, 74.0),
+    new THREE.Vector3(0.0, 2.13, 78.0),
   ]);
   private readonly tmpPortalPos = new THREE.Vector3();
   private readonly tmpPortalLook = new THREE.Vector3();
@@ -123,6 +137,11 @@ export class CameraRig {
 
   public setPortalProgress(progress: number): void {
     this.portalTargetProgress = THREE.MathUtils.clamp(progress, 0, 1);
+  }
+
+  public setShowcasePointer(nx: number, ny: number): void {
+    this.showcasePointerX = THREE.MathUtils.clamp(nx, -1, 1);
+    this.showcasePointerY = THREE.MathUtils.clamp(ny, -1, 1);
   }
 
   public startWorldEntrySwoop(): void {
@@ -199,19 +218,25 @@ export class CameraRig {
     const safeDt = Math.min(dt, 0.05);
 
     if (this.portalMode) {
-      // Smoothly scrub camera along aerial island vista -> harbor Torii -> samurai pier
-      const scrubSmooth = 1.0 - Math.exp(-7.0 * safeDt);
+      // Smoothly scrub camera along 5-chapter Sougen spline + subtle cursor parallax on Hero
+      const scrubSmooth = 1.0 - Math.exp(-6.5 * safeDt);
       this.portalProgress += (this.portalTargetProgress - this.portalProgress) * scrubSmooth;
+      const ptrSmooth = 1.0 - Math.exp(-5.0 * safeDt);
+      this.smoothShowcasePtrX += (this.showcasePointerX - this.smoothShowcasePtrX) * ptrSmooth;
+      this.smoothShowcasePtrY += (this.showcasePointerY - this.smoothShowcasePtrY) * ptrSmooth;
+
       const t = THREE.MathUtils.clamp(this.portalProgress, 0, 1);
       this.portalPosCurve.getPoint(t, this.tmpPortalPos);
       this.portalLookCurve.getPoint(t, this.tmpPortalLook);
-      // Gentle cinematic breath drift at the top of the portal
-      const breath = (1 - t) * Math.sin(performance.now() * 0.00055);
-      this.tmpPortalPos.x += breath * 2.2;
-      this.tmpPortalPos.y += Math.cos(performance.now() * 0.00042) * (1 - t) * 1.1;
 
-      this.portalCamPos.lerp(this.tmpPortalPos, 1.0 - Math.exp(-9.0 * safeDt));
-      this.portalLookAt.lerp(this.tmpPortalLook, 1.0 - Math.exp(-9.0 * safeDt));
+      const heroWeight = Math.max(0, 1 - t * 2.2);
+      const now = performance.now() * 0.001;
+      // Mysterious breathing sway + cursor-reactive parallax
+      this.tmpPortalPos.x += this.smoothShowcasePtrX * 0.34 * heroWeight + Math.sin(now * 0.55) * 0.14;
+      this.tmpPortalPos.y += -this.smoothShowcasePtrY * 0.16 * heroWeight + Math.cos(now * 0.42) * 0.08;
+
+      this.portalCamPos.lerp(this.tmpPortalPos, 1.0 - Math.exp(-8.5 * safeDt));
+      this.portalLookAt.lerp(this.tmpPortalLook, 1.0 - Math.exp(-8.5 * safeDt));
       this.camera.position.copy(this.portalCamPos);
       this.camera.lookAt(this.portalLookAt);
       return;
