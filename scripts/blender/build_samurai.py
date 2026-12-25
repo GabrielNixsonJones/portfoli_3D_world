@@ -7,14 +7,15 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SAMURAI_BLEND = os.path.join(ROOT_DIR, "samurai_walking_textured.blend")
 ANIM_DIR = os.path.join(ROOT_DIR, "animationes")
 IDLE_FOLDARMS_GLB = os.path.join(ROOT_DIR, "idle_foldarms_loop_fit.glb")
+RUNNING_FBX = os.path.join(ROOT_DIR, "Running.fbx")
 OUT_GLB = os.path.join(ROOT_DIR, "public", "models", "samurai.glb")
 
 # Core gameplay clip aliases mapped to specific FBX files
-# (Main 'Walk' comes natively from samurai_walking_textured.blend; 'Idle' comes from idle_foldarms_loop_fit.glb)
+# (Main 'Walk' comes natively from samurai_walking_textured.blend; 'Idle' is procedural Sovereign King; 'Run' comes from Running.fbx)
 GAMEPLAY_ALIASES = {
     "unarmed idle.fbx": "IdleAlt",
     "unarmed idle looking ver. 1.fbx": "IdleLook",
-    "unarmed run forward.fbx": "Run",
+    "unarmed run forward.fbx": "RunAlt",
     "unarmed jump.fbx": "Jump",
     "unarmed jump running.fbx": "JumpRun",
     "standing taunt chest thump.fbx": "Emote",
@@ -656,12 +657,18 @@ def main():
             baked_actions.append(fold_idle)
             print(f"[OK] Retargeted & armor-fitted GLB 'IdleFoldAlt' ({os.path.basename(IDLE_FOLDARMS_GLB)}) range={fold_idle.frame_range[:]}")
 
+    if os.path.exists(RUNNING_FBX):
+        custom_run = retarget_fbx_clip(sam_arm, RUNNING_FBX, "Run")
+        if custom_run:
+            baked_actions.append(custom_run)
+            print(f"[OK] Retargeted 'Run' ({os.path.basename(RUNNING_FBX)}) range={custom_run.frame_range[:]}")
+
     for fname in fbx_files:
         clip_name = GAMEPLAY_ALIASES.get(fname.lower(), os.path.splitext(fname)[0])
         fbx_path = os.path.join(ANIM_DIR, fname)
         act = retarget_fbx_clip(sam_arm, fbx_path, clip_name)
         if act:
-            if clip_name == "Run":
+            if clip_name == "RunAlt":
                 act = apply_royal_samurai_sprint(sam_arm, act)
             baked_actions.append(act)
             print(f"[OK] Retargeted '{clip_name}' ({fname}) range={act.frame_range[:]}")

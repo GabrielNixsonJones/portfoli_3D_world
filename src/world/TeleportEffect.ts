@@ -240,9 +240,38 @@ export class TeleportEffect {
     this.departBloom = makeBloom();
     this.arriveBloom = makeBloom();
 
-    // 5. Warm soft golden-pink ambient flash light
+    // 5. Warm soft golden-pink ambient flash light — kept directly on `scene` permanently at intensity=0
+    // so toggling `this.group.visible` NEVER changes NUM_POINT_LIGHTS (which would force a 200ms+ full-scene shader recompile!).
     this.flashLight = new THREE.PointLight('#ffd2e6', 0, 24, 1.6);
-    this.group.add(this.flashLight);
+    scene.add(this.flashLight);
+  }
+
+  /**
+   * Pre-compiles all TeleportEffect shaders & caches samurai materials during initial load
+   * so the very first awakening swirl or teleport runs with ZERO frame hitch.
+   */
+  public prewarm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, playerGroup: THREE.Group): void {
+    this.ensureMaterialCache(playerGroup);
+    const prevGroupVis = this.group.visible;
+    const prevStates = [
+      this.departRippleInner.visible,
+      this.departRippleOuter.visible,
+      this.departBloom.visible,
+    ];
+    this.group.visible = true;
+    this.departRippleInner.visible = true;
+    this.departRippleOuter.visible = true;
+    this.departBloom.visible = true;
+    this.departRippleInner.position.set(0, -500, 0);
+    this.departRippleOuter.position.set(0, -500, 0);
+    this.departBloom.position.set(0, -500, 0);
+
+    renderer.compile(scene, camera);
+
+    this.departRippleInner.visible = prevStates[0];
+    this.departRippleOuter.visible = prevStates[1];
+    this.departBloom.visible = prevStates[2];
+    this.group.visible = prevGroupVis;
   }
 
   public get isActive(): boolean {
@@ -501,7 +530,7 @@ export class TeleportEffect {
       const mesh = obj as THREE.Mesh;
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) {
-        if (!m || seen.has(m) || !('emissive' in m)) continue;
+        if (!m || seen.has(m) || !('emissive' in m) || m.name === 'SamuraiEyesCyanGlow') continue;
         seen.add(m);
         const std = m as THREE.MeshStandardMaterial;
         list.push({
@@ -529,6 +558,7 @@ export class TeleportEffect {
     playerGroup.visible = true;
 
     const restored = alpha >= 0.995 && glowStrength <= 0.005;
+    const opaqueGlowOnly = alpha >= 0.995 && !restored;
     for (const item of mats) {
       if (restored) {
         item.mat.transparent = item.transparent;
@@ -536,6 +566,10 @@ export class TeleportEffect {
         item.mat.depthWrite = item.depthWrite;
         item.mat.emissive.copy(item.emissive);
         item.mat.emissiveIntensity = item.emissiveIntensity;
+      } else if (opaqueGlowOnly) {
+        // Pure uniform-only shimmer (never flips `transparent`, preventing GPU shader recompilation hitches!)
+        item.mat.emissive.copy(item.emissive).lerp(this.tmpGlowColor, Math.min(1, glowStrength));
+        item.mat.emissiveIntensity = item.emissiveIntensity + glowStrength * 1.15;
       } else {
         item.mat.transparent = true;
         item.mat.opacity = item.opacity * alpha;

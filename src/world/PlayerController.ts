@@ -87,7 +87,9 @@ export class PlayerController {
 
   private yaw = 0;
   private currentSpeed = 0;
+  private smoothedAnimSpeed = 0;
   private sprintLean = 0;
+  private turnBank = 0;
   private readonly lastMoveDir = new THREE.Vector3(0, 0, 1);
   private verticalVel = 0;
   private isGrounded = true;
@@ -113,10 +115,10 @@ export class PlayerController {
   private readonly obsBvh: MeshBVH;
   private readonly waterLevel: number;
   private readonly radius = 0.38;
-  private readonly walkSpeed = 1.48;
-  private readonly runSpeed = 5.80;
-  private readonly baseWalkStrideSpeed = 1.428;
-  private readonly baseRunStrideSpeed = 2.7619;
+  private readonly walkSpeed = 1.85;
+  private readonly runSpeed = 4.85;
+  private readonly baseWalkStrideSpeed = 1.65;
+  private readonly baseRunStrideSpeed = 4.35;
 
   private readonly tmpRay = new THREE.Ray();
   private readonly tmpVec = new THREE.Vector3();
@@ -211,7 +213,7 @@ export class PlayerController {
 
     this.mixer.addEventListener('finished', (e) => {
       if (!this.previewMode && e.action === this.actions.get('IdleLook')) {
-        this.transitionTo('Idle', 0.35);
+        this.transitionTo(this.showcaseMode ? 'Idle' : this.gameplayIdleClip, 0.35);
       }
     });
 
@@ -358,7 +360,11 @@ export class PlayerController {
         act.setEffectiveTimeScale(1);
       }
     }
-    this.transitionTo('Idle', 0.25);
+    this.transitionTo(this.showcaseMode ? 'Idle' : this.gameplayIdleClip, 0.25);
+  }
+
+  private get gameplayIdleClip(): string {
+    return this.actions.has('IdleAlt') ? 'IdleAlt' : 'Idle';
   }
 
   public setPreviewPaused(paused: boolean): void {
@@ -439,9 +445,11 @@ export class PlayerController {
       this.group.rotation.set(0, this.yaw, 0, 'YXZ');
       this.transitionTo('Idle', 0.25);
     } else {
-      // Smoothly face North toward the Harbor Torii when entering playable exploration
+      // Smoothly face North toward the Harbor Torii & relax into the exploration standing idle (IdleAlt)
       this.yaw = this.spawnYaw;
       this.group.rotation.set(0, this.yaw, 0, 'YXZ');
+      this.idleTimer = 0;
+      this.transitionTo(this.gameplayIdleClip, 0.55);
     }
   }
 
@@ -468,6 +476,7 @@ export class PlayerController {
     this.verticalVel = 7.4;
     this.jumpLockTimer = 0.72;
     this.emoteLockTimer = 0;
+    this.idleTimer = 0;
     const isMoving = this.keys.size > 0 || this.clickTarget !== null || this.virtualMove.length() > 0.1;
     this.transitionTo(isMoving && this.actions.has('JumpRun') ? 'JumpRun' : 'Jump', 0.12);
   }
@@ -477,6 +486,7 @@ export class PlayerController {
     if (!this.isGrounded || this.emoteLockTimer > 0) return;
     if (this.actions.has('Emote')) {
       this.emoteLockTimer = 1.4;
+      this.idleTimer = 0;
       this.clickTarget = null;
       this.transitionTo('Emote', 0.18);
     }
@@ -602,12 +612,13 @@ export class PlayerController {
     }
 
     const targetSpeed = moving ? (wantRun ? this.runSpeed : this.walkSpeed) : 0;
-    const accelRate = targetSpeed > this.currentSpeed ? 9.5 : 14.0;
+    const accelRate = targetSpeed > this.currentSpeed ? 12.5 : 16.5;
     this.currentSpeed += (targetSpeed - this.currentSpeed) * (1.0 - Math.exp(-accelRate * safeDt));
     if (!moving && this.currentSpeed < 0.05) {
       this.currentSpeed = 0;
     }
 
+    let yawDelta = 0;
     if (this.currentSpeed > 0.05) {
       const moveVec = moving ? dir : this.lastMoveDir;
       const nextX = this.position.x + moveVec.x * this.currentSpeed * safeDt;
@@ -651,12 +662,19 @@ export class PlayerController {
         let diff = targetYaw - this.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.yaw += diff * (1.0 - Math.exp(-12.0 * safeDt));
+        const turnRate = wantRun ? 11.0 : 13.5;
+        const step = diff * (1.0 - Math.exp(-turnRate * safeDt));
+        this.yaw += step;
+        yawDelta = safeDt > 1e-4 ? step / safeDt : 0;
       }
     }
 
     const actualMoveDist = Math.hypot(this.position.x - prevX, this.position.z - prevZ);
     const actualSpeed = safeDt > 1e-5 ? actualMoveDist / safeDt : 0;
+    this.smoothedAnimSpeed += (actualSpeed - this.smoothedAnimSpeed) * (1.0 - Math.exp(-12.0 * safeDt));
+    if (actualSpeed < 0.04 && !moving) {
+      this.smoothedAnimSpeed *= Math.exp(-16.0 * safeDt);
+    }
 
     // Vertical physics + ramp/bridge snapping
     const groundY = this.sampleGroundHeight(this.position.x, this.position.y + 2.5, this.position.z);
@@ -681,37 +699,58 @@ export class PlayerController {
       }
     }
 
-    // Animation state machine with smooth Walk<->Run blending & dignified upright sprint posture
+    // Smooth locomotion state machine with speed hysteresis, matched foot cadence, and subtle turn banking
     const targetLean = 0.0;
     this.sprintLean += (targetLean - this.sprintLean) * (1.0 - Math.exp(-8.0 * safeDt));
+    const runRatio = THREE.MathUtils.clamp((this.smoothedAnimSpeed - 1.8) / 3.0, 0, 1);
+    const targetBank = THREE.MathUtils.clamp(-yawDelta * 0.022 * runRatio, -0.085, 0.085);
+    this.turnBank += (targetBank - this.turnBank) * (1.0 - Math.exp(-10.0 * safeDt));
 
     if (this.isGrounded && this.jumpLockTimer <= 0 && this.emoteLockTimer <= 0) {
-      if (actualSpeed > 0.14) {
+      if (this.smoothedAnimSpeed > 0.18 || (moving && actualSpeed > 0.12)) {
         this.idleTimer = 0;
-        const nextState = actualSpeed > 2.15 || (wantRun && moving) ? 'Run' : 'Walk';
-        this.transitionTo(nextState, 0.22);
+        const wasRunning = this.currentAnim === 'Run';
+        const nextState = wasRunning
+          ? this.smoothedAnimSpeed > 2.25
+            ? 'Run'
+            : 'Walk'
+          : this.smoothedAnimSpeed > 2.65
+            ? 'Run'
+            : 'Walk';
+
+        const fadeDur =
+          (this.currentAnim === 'Walk' && nextState === 'Run') ||
+          (this.currentAnim === 'Run' && nextState === 'Walk')
+            ? 0.28
+            : 0.22;
+        this.transitionTo(nextState, fadeDur);
         const activeAct = this.actions.get(nextState);
         if (activeAct) {
           if (nextState === 'Run') {
-            activeAct.setEffectiveTimeScale(THREE.MathUtils.clamp(actualSpeed / this.baseRunStrideSpeed, 0.75, 1.52));
+            activeAct.setEffectiveTimeScale(
+              THREE.MathUtils.clamp(this.smoothedAnimSpeed / this.baseRunStrideSpeed, 0.80, 1.18)
+            );
           } else {
-            activeAct.setEffectiveTimeScale(THREE.MathUtils.clamp(actualSpeed / this.baseWalkStrideSpeed, 0.4, 1.35));
+            activeAct.setEffectiveTimeScale(
+              THREE.MathUtils.clamp(this.smoothedAnimSpeed / this.baseWalkStrideSpeed, 0.65, 1.25)
+            );
           }
         }
       } else {
         this.idleTimer += safeDt;
-        if (this.idleTimer > 5.5 && this.actions.has('IdleLook') && this.currentAnim === 'Idle') {
-          this.idleTimer = 0;
-          this.transitionTo('IdleLook', 0.35);
-        } else if (this.currentAnim !== 'IdleLook') {
-          this.transitionTo('Idle', 0.24);
+        // Normal exploration standing idle first; after standing still for 8s, cross arms into the Sovereign King Idle
+        if (this.idleTimer >= 8.0 && this.actions.has('Idle')) {
+          this.transitionTo('Idle', 0.75);
+        } else {
+          const stopFade = this.currentAnim === 'Run' ? 0.34 : 0.26;
+          this.transitionTo(this.gameplayIdleClip, stopFade);
         }
       }
     }
 
     this.mixer.update(safeDt);
     this.group.position.copy(this.position);
-    this.group.rotation.set(this.sprintLean, this.yaw, 0, 'YXZ');
+    this.group.rotation.set(this.sprintLean, this.yaw, this.turnBank, 'YXZ');
   }
 
   private attachCyanEyeGlowRig(eyeMesh: THREE.Mesh | null): void {
@@ -841,11 +880,24 @@ export class PlayerController {
     if (!nextAct) return;
     if (this.currentAnim === next && nextAct.isRunning()) return;
 
-    const prevAct = this.actions.get(this.currentAnim);
+    const prevName = this.currentAnim;
+    const prevAct = this.actions.get(prevName);
     this.currentAnim = next;
-    nextAct.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
+
+    const isLocomotionPair =
+      (prevName === 'Walk' && next === 'Run') || (prevName === 'Run' && next === 'Walk');
+
+    nextAct.reset().setEffectiveTimeScale(1).setEffectiveWeight(1);
+    if (isLocomotionPair && prevAct) {
+      const prevDur = Math.max(prevAct.getClip().duration, 0.001);
+      const phase = (prevAct.time % prevDur) / prevDur;
+      nextAct.time = phase * nextAct.getClip().duration;
+    }
+    nextAct.play();
+
     if (prevAct && prevAct !== nextAct) {
-      prevAct.crossFadeTo(nextAct, fadeDuration, true);
+      // Only time-warp between Walk <-> Run; never warp Idle/Jump/Emote crossfades (prevents fast limb-whip!)
+      prevAct.crossFadeTo(nextAct, fadeDuration, isLocomotionPair);
     }
   }
 

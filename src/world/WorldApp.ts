@@ -471,6 +471,9 @@ export class WorldApp {
     this.callbacks.onProgress(0.94, 'Charting the Island Map...');
     const mapSnapshot = this.captureTopDownMap();
 
+    // Pre-compile all 3D sakura awakening & teleport shaders now (behind the painting) so wash-away has ZERO frame hitch
+    this.teleportEffect.prewarm(this.renderer, this.scene, this.cameraRig.camera, this.player.group);
+
     this.isWorldReady = true;
     this.callbacks.onProgress(1.0, 'Ready to explore');
     this.callbacks.onReady(this.player.getClipNames(), mapSnapshot, WORLD_MAP_BOUNDS);
