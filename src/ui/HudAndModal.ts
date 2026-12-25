@@ -3,6 +3,7 @@ import { LandmarkDef } from '../data/landmarks';
 import { PreviewInfo } from '../world/PlayerController';
 import { FreeCamInfo } from '../world/CameraRig';
 import { MapBounds, WORLD_MAP_BOUNDS } from '../world/WorldApp';
+import { QualityTier } from '../world/PerformanceGovernor';
 import { formatTimeOfDay, getTimePhaseLabel } from '../world/dayNightCycle';
 
 export interface HudActions {
@@ -13,6 +14,8 @@ export interface HudActions {
   onCloseCard: () => void;
   onToggleOverview: (enabled: boolean) => void;
   onToggleFreeCam: (enabled: boolean) => void;
+  onCycleQuality?: () => void;
+  onSetQuality?: (tier: QualityTier) => void;
   onSetTimeOfDay: (hour: number) => void;
   onToggleAutoCycleTime: (enabled: boolean) => void;
   onEmote: () => void;
@@ -30,6 +33,7 @@ export class HudAndModal {
   private readonly progressFill: HTMLElement;
   private readonly progressLabel: HTMLElement;
   private readonly discoveredEl: HTMLElement;
+  private readonly discoveredProgressEl: HTMLElement;
   private readonly promptBanner: HTMLElement;
   private readonly modalCard: HTMLElement;
   private readonly minimapWrap: HTMLElement;
@@ -44,7 +48,15 @@ export class HudAndModal {
   private readonly worldMapCard: HTMLElement;
   private readonly worldMapDiscoveredEl: HTMLElement;
   private readonly drawer: HTMLElement;
-  private readonly freeCamBtn: HTMLButtonElement;
+  private readonly drawerBtn: HTMLButtonElement;
+  private readonly timeBtn: HTMLButtonElement;
+  private readonly timePopover: HTMLElement;
+  private readonly timeKanjiEl: HTMLElement;
+  private readonly timeClockEl: HTMLElement;
+  private readonly studioBtn: HTMLButtonElement;
+  private readonly studioPopover: HTMLElement;
+  private readonly camModeGroup: HTMLElement;
+  private readonly qualitySegGroup: HTMLElement;
   private readonly freeCamHud: HTMLElement;
   private readonly controlsPill: HTMLElement;
   private readonly timeSlider: HTMLInputElement;
@@ -52,6 +64,9 @@ export class HudAndModal {
   private readonly timeAutoBtn: HTMLButtonElement;
   private readonly timePresetsEl: HTMLElement;
   private isDraggingTime = false;
+  private timePopoverOpen = false;
+  private studioPopoverOpen = false;
+  private zenMode = false;
 
   // Dev animation previewer elements
   private readonly animPanel: HTMLElement;
@@ -102,38 +117,118 @@ export class HudAndModal {
         </div>
       </div>
 
+      <button class="zen-restore-btn" id="btn-zen-restore" type="button" title="Restore Interface (H)">
+        <span>Show HUD</span>
+        <span class="hud-kbd">H</span>
+      </button>
+
       <header class="top-bar">
-        <div style="display:flex;align-items:center;gap:10px;pointer-events:auto;">
-          <button class="hud-portfolio-btn" id="btn-back-portfolio" type="button" title="Return to Portfolio">&larr; Portfolio</button>
-          <div class="brand-pill">
-            <span class="brand-dot"></span>
-            <span>Coastal Samurai Island</span>
+        <div class="hud-capsule">
+          <button class="hud-portfolio-btn" id="btn-back-portfolio" type="button" title="Return to Gabriel Nixson Portfolio">&larr; Portfolio</button>
+          <span class="hud-divider"></span>
+          <div class="hud-brand">
+            <span class="hud-hanko" aria-hidden="true">島</span>
+            <div class="hud-brand-text">
+              <span class="hud-brand-title">Coastal Samurai Island</span>
+              <span class="hud-brand-sub">Interactive 3D Sanctuary</span>
+            </div>
           </div>
         </div>
-        <div class="top-actions">
-          <div class="stat-pill" id="discovered-count">0 / ${landmarks.length} Discovered</div>
-          <button class="hud-btn" id="btn-world-map" type="button">Map (M)</button>
-          <button class="hud-btn" id="btn-map-drawer" type="button">Locations</button>
-          <button class="hud-btn" id="btn-overview" type="button">Sky View</button>
-          <button class="hud-btn" id="btn-free-cam" type="button">Free Cam (C)</button>
-          <button class="hud-btn" id="btn-emote" type="button">Emote (F)</button>
-          <button class="hud-btn" id="btn-anim-dev" type="button">Anim Dev (P)</button>
-        </div>
+
+        <nav class="hud-capsule" aria-label="World Controls">
+          <button class="hud-nav-btn hud-progress-btn" id="btn-map-drawer" type="button" title="Browse & Fast-Travel Landmarks">
+            <span id="discovered-count">0 / ${landmarks.length}</span>
+            <span class="hud-progress-bar"><span class="hud-progress-fill" id="discovered-progress"></span></span>
+          </button>
+
+          <span class="hud-divider"></span>
+
+          <button class="hud-nav-btn" id="btn-world-map" type="button" title="Open Full Island Atlas (M)">
+            <span class="hud-nav-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21 3 6"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+            </span>
+            <span>Map</span>
+            <span class="hud-kbd">M</span>
+          </button>
+
+          <button class="hud-nav-btn" id="btn-time-toggle" type="button" title="Time of Day & Sky Cycle">
+            <span class="hud-time-kanji" id="hud-time-kanji">月</span>
+            <span class="hud-time-clock" id="hud-time-clock">22:00</span>
+          </button>
+
+          <span class="hud-divider"></span>
+
+          <button class="hud-nav-btn is-icon-only" id="btn-studio-toggle" type="button" title="Camera, Quality & Studio Settings" aria-label="Camera, Quality & Studio Settings">
+            <span class="hud-nav-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            </span>
+          </button>
+        </nav>
       </header>
 
-      <div class="time-pill" id="time-pill">
-        <div class="time-pill-head">
-          <span class="time-readout" id="time-readout">Night &bull; 22:00</span>
-          <button class="time-auto-btn" id="btn-time-auto" type="button">Auto</button>
+      <section class="hud-popover" id="time-popover" aria-hidden="true">
+        <div class="popover-head">
+          <div>
+            <div class="popover-eyebrow">Atmosphere</div>
+            <div class="time-readout" id="time-readout">Night &bull; 22:00</div>
+          </div>
+          <button class="time-auto-btn" id="btn-time-auto" type="button">Auto Cycle</button>
         </div>
         <input class="time-slider" id="time-slider" type="range" min="0" max="24" step="0.05" value="22" aria-label="Time of Day" />
-        <div class="time-presets" id="time-presets">
-          <button class="time-preset-btn" data-hour="6.25" type="button">Dawn</button>
-          <button class="time-preset-btn" data-hour="12.5" type="button">Day</button>
-          <button class="time-preset-btn" data-hour="18.25" type="button">Sunset</button>
-          <button class="time-preset-btn is-active" data-hour="22" type="button">Night</button>
+        <div class="segmented-row cols-4" id="time-presets">
+          <button class="seg-btn time-preset-btn" data-hour="6.25" type="button">Dawn</button>
+          <button class="seg-btn time-preset-btn" data-hour="12.5" type="button">Day</button>
+          <button class="seg-btn time-preset-btn" data-hour="18.25" type="button">Sunset</button>
+          <button class="seg-btn time-preset-btn is-active" data-hour="22" type="button">Night</button>
         </div>
-      </div>
+      </section>
+
+      <section class="hud-popover" id="studio-popover" aria-hidden="true">
+        <div class="popover-head">
+          <div>
+            <div class="popover-eyebrow">World Controls</div>
+            <div class="popover-title">Camera &amp; Studio</div>
+          </div>
+          <button class="icon-close" id="btn-studio-close" type="button" aria-label="Close">&times;</button>
+        </div>
+
+        <div class="popover-section">
+          <div class="popover-label-row">
+            <span>Camera Mode</span>
+            <span class="hud-kbd">C</span>
+          </div>
+          <div class="segmented-row cols-3" id="cam-mode-group">
+            <button class="seg-btn is-active" data-cam="follow" type="button">Follow</button>
+            <button class="seg-btn" data-cam="sky" type="button">Sky View</button>
+            <button class="seg-btn" data-cam="free" type="button">Free Cam</button>
+          </div>
+        </div>
+
+        <div class="popover-section">
+          <div class="popover-label-row">
+            <span>Graphics Quality</span>
+            <span style="font-size:10px;opacity:0.75;">60 FPS Cap</span>
+          </div>
+          <div class="segmented-row cols-3" id="quality-seg-group">
+            <button class="seg-btn" data-quality="high" type="button">High</button>
+            <button class="seg-btn is-active" data-quality="balanced" type="button">Balanced</button>
+            <button class="seg-btn" data-quality="lite" type="button">Lite</button>
+          </div>
+        </div>
+
+        <div class="popover-section">
+          <div class="popover-label-row"><span>Samurai</span></div>
+          <div class="studio-action-grid">
+            <button class="studio-action-btn" id="btn-emote" type="button">Emote <span class="hud-kbd">F</span></button>
+            <button class="studio-action-btn" id="btn-anim-dev" type="button">Anim Studio <span class="hud-kbd">P</span></button>
+          </div>
+        </div>
+
+        <button class="studio-zen-btn" id="btn-zen-mode" type="button">
+          <span>Hide Interface (Cinema Mode)</span>
+          <span class="hud-kbd">H</span>
+        </button>
+      </section>
 
       <aside class="anim-dev-panel" id="anim-dev-panel" aria-hidden="true">
         <div class="drawer-header">
@@ -160,7 +255,10 @@ export class HudAndModal {
 
       <aside class="locations-drawer" id="locations-drawer">
         <div class="drawer-header">
-          <h3>Island Landmarks</h3>
+          <div>
+            <div class="popover-eyebrow">Fast Travel</div>
+            <h3>Island Landmarks</h3>
+          </div>
           <button class="icon-close" id="btn-drawer-close" type="button">&times;</button>
         </div>
         <div class="drawer-list" id="drawer-list"></div>
@@ -181,17 +279,18 @@ export class HudAndModal {
       <div class="free-cam-hud" id="free-cam-hud" aria-hidden="true"></div>
 
       <div class="controls-pill" id="controls-pill">
-        <span><strong>WASD</strong> / <strong>Click</strong> Move</span>
-        <span><strong>Shift</strong> Run</span>
-        <span><strong>Space</strong> Jump</span>
-        <span><strong>Drag</strong> Orbit</span>
-        <span><strong>M</strong> Map</span>
+        <span><kbd>WASD</kbd> / <kbd>Click</kbd> Move</span>
+        <span><kbd>Shift</kbd> Run</span>
+        <span><kbd>Space</kbd> Jump</span>
+        <span><kbd>Drag</kbd> Orbit</span>
+        <span><kbd>M</kbd> Map</span>
+        <span><kbd>H</kbd> Hide UI</span>
       </div>
 
-      <button class="minimap-wrap" id="minimap-wrap" type="button" title="Open Full Island Map (M)" aria-label="Open Full Island Map">
+      <button class="minimap-wrap" id="minimap-wrap" type="button" title="Open Full Island Atlas (M)" aria-label="Open Full Island Atlas">
         <span class="minimap-compass-n">N</span>
         <canvas id="minimap-canvas" width="328" height="328"></canvas>
-        <span class="minimap-expand-badge">Map &bull; M</span>
+        <span class="minimap-expand-badge">Atlas &bull; M</span>
       </button>
 
       <div class="world-map-modal" id="world-map-modal" aria-hidden="true">
@@ -256,10 +355,19 @@ export class HudAndModal {
     this.progressFill = root.querySelector('#progress-fill')!;
     this.progressLabel = root.querySelector('#preloader-label')!;
     this.discoveredEl = root.querySelector('#discovered-count')!;
+    this.discoveredProgressEl = root.querySelector('#discovered-progress')!;
     this.promptBanner = root.querySelector('#proximity-prompt')!;
     this.modalCard = root.querySelector('#landmark-modal')!;
     this.drawer = root.querySelector('#locations-drawer')!;
-    this.freeCamBtn = root.querySelector('#btn-free-cam')!;
+    this.drawerBtn = root.querySelector('#btn-map-drawer')!;
+    this.timeBtn = root.querySelector('#btn-time-toggle')!;
+    this.timePopover = root.querySelector('#time-popover')!;
+    this.timeKanjiEl = root.querySelector('#hud-time-kanji')!;
+    this.timeClockEl = root.querySelector('#hud-time-clock')!;
+    this.studioBtn = root.querySelector('#btn-studio-toggle')!;
+    this.studioPopover = root.querySelector('#studio-popover')!;
+    this.camModeGroup = root.querySelector('#cam-mode-group')!;
+    this.qualitySegGroup = root.querySelector('#quality-seg-group')!;
     this.freeCamHud = root.querySelector('#free-cam-hud')!;
     this.controlsPill = root.querySelector('#controls-pill')!;
     this.timeSlider = root.querySelector('#time-slider')!;
@@ -312,8 +420,7 @@ export class HudAndModal {
     this.worldMapModal.setAttribute('aria-hidden', next ? 'false' : 'true');
     this.worldMapBtn.classList.toggle('is-active', next);
     if (next) {
-      this.drawerOpen = false;
-      this.drawer.classList.remove('is-open');
+      this.closePopovers();
       this.resizeFullMapCanvas();
       this.renderFullWorldMap();
     } else {
@@ -332,34 +439,77 @@ export class HudAndModal {
   public toggleAnimPanel(force?: boolean): void {
     const next = force !== undefined ? force : !this.animPanelOpen;
     this.animPanelOpen = next;
+    if (next) this.closePopovers();
     this.animPanel.classList.toggle('is-open', next);
     this.animPanel.setAttribute('aria-hidden', next ? 'false' : 'true');
     this.animBtn.classList.toggle('is-active', next);
     this.actions.onToggleAnimPreview(next);
   }
 
+  private closePopovers(except?: 'drawer' | 'time' | 'studio'): void {
+    if (except !== 'drawer' && this.drawerOpen) {
+      this.drawerOpen = false;
+      this.drawer.classList.remove('is-open');
+      this.drawerBtn.classList.remove('is-active');
+    }
+    if (except !== 'time' && this.timePopoverOpen) {
+      this.timePopoverOpen = false;
+      this.timePopover.classList.remove('is-open');
+      this.timePopover.setAttribute('aria-hidden', 'true');
+      this.timeBtn.classList.remove('is-active');
+    }
+    if (except !== 'studio' && this.studioPopoverOpen) {
+      this.studioPopoverOpen = false;
+      this.studioPopover.classList.remove('is-open');
+      this.studioPopover.setAttribute('aria-hidden', 'true');
+      this.studioBtn.classList.remove('is-active');
+    }
+  }
+
+  private syncCamModeButtons(): void {
+    const activeMode = this.freeCamEnabled ? 'free' : this.overviewEnabled ? 'sky' : 'follow';
+    this.camModeGroup.querySelectorAll<HTMLButtonElement>('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.cam === activeMode);
+    });
+  }
+
+  public toggleZenMode(force?: boolean): void {
+    const next = force !== undefined ? force : !this.zenMode;
+    this.zenMode = next;
+    document.body.classList.toggle('is-hud-zen', next);
+    if (next) {
+      this.closePopovers();
+    }
+  }
+
   public toggleFreeCam(force?: boolean): void {
     const next = force !== undefined ? force : !this.freeCamEnabled;
     if (next === this.freeCamEnabled) return;
     this.freeCamEnabled = next;
-    this.freeCamBtn.classList.toggle('is-active', next);
-    this.freeCamBtn.textContent = next ? 'Exit Free Cam (C)' : 'Free Cam (C)';
+    if (next && this.overviewEnabled) {
+      this.overviewEnabled = false;
+      this.actions.onToggleOverview(false);
+    }
+    this.syncCamModeButtons();
     this.freeCamHud.classList.toggle('is-visible', next);
     this.freeCamHud.setAttribute('aria-hidden', next ? 'false' : 'true');
     this.controlsPill.innerHTML = next
       ? `
-        <span><strong>Drag</strong> Look</span>
-        <span><strong>WASD</strong> Fly</span>
-        <span><strong>E/Space</strong> Up</span>
-        <span><strong>Q/Ctrl</strong> Down</span>
-        <span><strong>Shift</strong> Boost</span>
-        <span><strong>Wheel</strong> Speed</span>
+        <span><kbd>Drag</kbd> Look</span>
+        <span><kbd>WASD</kbd> Fly</span>
+        <span><kbd>E/Space</kbd> Up</span>
+        <span><kbd>Q/Ctrl</kbd> Down</span>
+        <span><kbd>Shift</kbd> Boost</span>
+        <span><kbd>Wheel</kbd> Speed</span>
+        <span><kbd>C</kbd> Exit</span>
       `
       : `
-        <span><strong>WASD</strong> / <strong>Click</strong> Move</span>
-        <span><strong>Shift</strong> Run</span>
-        <span><strong>Space</strong> Jump</span>
-        <span><strong>Drag</strong> Orbit</span>
+        <span><kbd>WASD</kbd> / <kbd>Click</kbd> Move</span>
+        <span><kbd>Shift</kbd> Run</span>
+        <span><kbd>Space</kbd> Jump</span>
+        <span><kbd>Drag</kbd> Orbit</span>
+        <span><kbd>M</kbd> Map</span>
+        <span><kbd>H</kbd> Hide UI</span>
       `;
     this.actions.onToggleFreeCam(next);
   }
@@ -371,7 +521,11 @@ export class HudAndModal {
 
   public setTimeDisplay(hour: number, autoCycle: boolean): void {
     const phase = getTimePhaseLabel(hour);
-    this.timeReadout.textContent = `${phase} \u2022 ${formatTimeOfDay(hour)}`;
+    const formatted = formatTimeOfDay(hour);
+    this.timeReadout.textContent = `${phase} \u2022 ${formatted}`;
+    this.timeClockEl.textContent = formatted;
+    this.timeKanjiEl.textContent =
+      phase === 'Day' ? '日' : phase === 'Dawn' ? '暁' : phase === 'Sunset' ? '夕' : '月';
     if (!this.isDraggingTime) {
       this.timeSlider.value = hour.toFixed(2);
     }
@@ -396,6 +550,13 @@ export class HudAndModal {
     }
   }
 
+  public setQualityLabel(label: string): void {
+    const lower = label.toLowerCase();
+    this.qualitySegGroup.querySelectorAll<HTMLButtonElement>('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.quality === lower);
+    });
+  }
+
   public setProgress(ratio: number, label: string): void {
     this.progressFill.style.width = `${Math.round(ratio * 100)}%`;
     this.progressLabel.textContent = label;
@@ -410,7 +571,7 @@ export class HudAndModal {
       this.promptBanner.classList.remove('is-visible');
       return;
     }
-    this.promptBanner.innerHTML = `Press <strong>E</strong> or click bubble to inspect <strong>${landmark.title}</strong>`;
+    this.promptBanner.innerHTML = `<kbd>E</kbd><span>Inspect <strong>${landmark.title}</strong></span>`;
     this.promptBanner.classList.add('is-visible');
   }
 
@@ -430,9 +591,10 @@ export class HudAndModal {
   }
 
   public updateDiscoveryUI(discovered: Set<string>): void {
-    const label = `${discovered.size} / ${this.landmarks.length} Discovered`;
-    this.discoveredEl.textContent = label;
-    this.worldMapDiscoveredEl.textContent = label;
+    const compact = `${discovered.size} / ${this.landmarks.length}`;
+    this.discoveredEl.textContent = compact;
+    this.discoveredProgressEl.style.width = `${Math.round((discovered.size / Math.max(1, this.landmarks.length)) * 100)}%`;
+    this.worldMapDiscoveredEl.textContent = `${compact} Discovered`;
     const list = this.drawer.querySelector('#drawer-list');
     if (list) this.populateDrawer(list as HTMLElement, discovered);
   }
@@ -913,8 +1075,7 @@ export class HudAndModal {
         <span class="drawer-tag">${discovered.has(lm.id) ? 'Visited' : 'Go'}</span>
       `;
       item.addEventListener('click', () => {
-        this.drawerOpen = false;
-        this.drawer.classList.remove('is-open');
+        this.closePopovers();
         this.actions.onTeleport(lm);
       });
       container.appendChild(item);
@@ -925,40 +1086,97 @@ export class HudAndModal {
     const btnBackPortfolio = root.querySelector('#btn-back-portfolio');
     btnBackPortfolio?.addEventListener('click', () => {
       if (this.worldMapOpen) this.toggleWorldMap(false);
-      if (this.drawerOpen) {
-        this.drawerOpen = false;
-        this.drawer.classList.remove('is-open');
-      }
+      this.closePopovers();
+      if (this.zenMode) this.toggleZenMode(false);
       if (this.animPanelOpen) this.toggleAnimPanel(false);
       if (this.freeCamEnabled) this.toggleFreeCam(false);
       this.closeModal();
       this.actions.onReturnToPortfolio?.();
     });
 
-    const btnDrawer = root.querySelector('#btn-map-drawer')!;
     const btnDrawerClose = root.querySelector('#btn-drawer-close')!;
-    const btnOverview = root.querySelector('#btn-overview') as HTMLButtonElement;
+    const btnStudioClose = root.querySelector('#btn-studio-close')!;
+    const btnZenMode = root.querySelector('#btn-zen-mode')!;
+    const btnZenRestore = root.querySelector('#btn-zen-restore')!;
     const btnEmote = root.querySelector('#btn-emote')!;
     const btnModalClose = root.querySelector('#btn-modal-close')!;
 
-    btnDrawer.addEventListener('click', () => {
-      this.drawerOpen = !this.drawerOpen;
-      this.drawer.classList.toggle('is-open', this.drawerOpen);
+    this.drawerBtn.addEventListener('click', () => {
+      const next = !this.drawerOpen;
+      this.closePopovers(next ? 'drawer' : undefined);
+      this.drawerOpen = next;
+      this.drawer.classList.toggle('is-open', next);
+      this.drawerBtn.classList.toggle('is-active', next);
     });
-    btnDrawerClose.addEventListener('click', () => {
-      this.drawerOpen = false;
-      this.drawer.classList.remove('is-open');
+    btnDrawerClose.addEventListener('click', () => this.closePopovers());
+
+    this.timeBtn.addEventListener('click', () => {
+      const next = !this.timePopoverOpen;
+      this.closePopovers(next ? 'time' : undefined);
+      this.timePopoverOpen = next;
+      this.timePopover.classList.toggle('is-open', next);
+      this.timePopover.setAttribute('aria-hidden', next ? 'false' : 'true');
+      this.timeBtn.classList.toggle('is-active', next);
     });
 
-    btnOverview.addEventListener('click', () => {
-      this.overviewEnabled = !this.overviewEnabled;
-      btnOverview.classList.toggle('is-active', this.overviewEnabled);
-      btnOverview.textContent = this.overviewEnabled ? 'Follow Cam' : 'Sky View';
-      this.actions.onToggleOverview(this.overviewEnabled);
+    this.studioBtn.addEventListener('click', () => {
+      const next = !this.studioPopoverOpen;
+      this.closePopovers(next ? 'studio' : undefined);
+      this.studioPopoverOpen = next;
+      this.studioPopover.classList.toggle('is-open', next);
+      this.studioPopover.setAttribute('aria-hidden', next ? 'false' : 'true');
+      this.studioBtn.classList.toggle('is-active', next);
+    });
+    btnStudioClose.addEventListener('click', () => this.closePopovers());
+
+    this.camModeGroup.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest('.seg-btn') as HTMLButtonElement | null;
+      if (!btn) return;
+      const mode = btn.dataset.cam;
+      if (mode === 'follow') {
+        if (this.freeCamEnabled) this.toggleFreeCam(false);
+        if (this.overviewEnabled) {
+          this.overviewEnabled = false;
+          this.actions.onToggleOverview(false);
+        }
+      } else if (mode === 'sky') {
+        if (this.freeCamEnabled) this.toggleFreeCam(false);
+        if (!this.overviewEnabled) {
+          this.overviewEnabled = true;
+          this.actions.onToggleOverview(true);
+        }
+      } else if (mode === 'free') {
+        if (!this.freeCamEnabled) this.toggleFreeCam(true);
+      }
+      this.syncCamModeButtons();
     });
 
-    this.freeCamBtn.addEventListener('click', () => {
-      this.toggleFreeCam();
+    this.qualitySegGroup.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest('.seg-btn') as HTMLButtonElement | null;
+      if (!btn) return;
+      const tier = btn.dataset.quality as QualityTier | undefined;
+      if (!tier) return;
+      this.setQualityLabel(tier);
+      this.actions.onSetQuality?.(tier);
+    });
+
+    btnZenMode.addEventListener('click', () => this.toggleZenMode(true));
+    btnZenRestore.addEventListener('click', () => this.toggleZenMode(false));
+
+    // Clicking anywhere on the 3D canvas dismisses open popovers cleanly
+    window.addEventListener('pointerdown', (e) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (
+        target.closest('.hud-popover') ||
+        target.closest('.locations-drawer') ||
+        target.closest('.top-bar')
+      ) {
+        return;
+      }
+      if (this.drawerOpen || this.timePopoverOpen || this.studioPopoverOpen) {
+        this.closePopovers();
+      }
     });
 
     this.timeSlider.addEventListener('pointerdown', () => {
@@ -1076,6 +1294,8 @@ export class HudAndModal {
         this.toggleFreeCam();
       } else if (e.code === 'KeyM') {
         this.toggleWorldMap();
+      } else if (e.code === 'KeyH') {
+        this.toggleZenMode();
       }
     });
   }

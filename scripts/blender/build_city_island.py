@@ -4,7 +4,19 @@ import json
 import math
 import os
 import random
+import sys
 from mathutils import Vector, Matrix
+
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+from japanese_shape_grammar import (
+    Scope,
+    apply_story_grammar,
+    rule_chidori_hafu_gable,
+    rule_shachihoko_finials,
+)
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SAKURA_GLB = os.path.join(ROOT_DIR, "jabami_anime_sakura_blossom.glb")
@@ -655,121 +667,36 @@ def build_building_body(
     add_porch=True,
     door_front=True,
     windows_per_side=2,
+    archetype="machiya",
+    story_idx=0,
+    add_balcony=False,
+    balcony_open_front=False,
+    add_noren=False,
+    awning_mat=None,
+    dense_brackets=False,
 ):
-    """Build a plaster-and-timber Japanese story with pillars, crossbeams, glowing shoji panels & door."""
-    cx, cy, cz = loc
-    rot_m = Matrix.Translation((cx, cy, cz)) @ Matrix.Rotation(rot_z, 4, "Z")
-
-    # Main plaster core (slightly inset so framing pillars & shoji stand proud)
-    add_box(
+    """Build a Japanese story via CGA Shape Grammar (koshita wainscot, ken bays, koshi/katomado, masugumi, rafters & balconies)."""
+    apply_story_grammar(
+        add_box,
         col,
-        f"{name}_Core",
-        (cx, cy, cz + h * 0.5),
-        (w - 0.18, d - 0.18, h),
-        (0.0, 0.0, rot_z),
-        mats["plaster"],
-        collider_list=col_objs,
+        col_objs,
+        name,
+        loc,
+        w,
+        d,
+        h,
+        rot_z,
+        mats,
+        pillar_mat_key=pillar_mat_key,
+        archetype=archetype,
+        story_idx=story_idx,
+        door_front=door_front,
+        add_balcony=add_balcony,
+        balcony_open_front=balcony_open_front,
+        add_noren=add_noren,
+        awning_mat=awning_mat,
+        dense_brackets=dense_brackets,
     )
-
-    p_mat = mats[pillar_mat_key]
-    # 4 corner posts
-    for sx in (-1.0, 1.0):
-        for sy in (-1.0, 1.0):
-            wp = rot_m @ Vector((sx * (w * 0.5 - 0.10), sy * (d * 0.5 - 0.10), h * 0.5))
-            add_box(col, f"{name}_Post_{sx}_{sy}", wp, (0.30, 0.30, h + 0.06), (0.0, 0.0, rot_z), p_mat)
-
-    # Nageshi lintel tie beam cleanly ABOVE windows & doors (0.78*h) + top eave beam (0.95*h)
-    for bh_frac in (0.78, 0.95):
-        wp = rot_m @ Vector((0.0, 0.0, h * bh_frac))
-        add_box(col, f"{name}_Beam_{bh_frac:.2f}", wp, (w + 0.12, d + 0.12, 0.18), (0.0, 0.0, rot_z), p_mat)
-
-    def add_shoji_window(tag, local_pos, win_w, win_h, along_x, wall_out_sign):
-        # Plaster core wall outer face sits at half_dim - 0.09.
-        # Glass pane sits at half_dim - 0.06 (outer face half_dim - 0.02); frame rails sit proud out to half_dim + 0.03.
-        frame_proud = wall_out_sign * 0.03
-        glass_wp = rot_m @ local_pos
-        g_size = (win_w, 0.06, win_h) if along_x else (0.06, win_w, win_h)
-        add_box(col, f"{name}_{tag}_Glass", glass_wp, g_size, (0.0, 0.0, rot_z), mats["shoji_glow"])
-
-        # Outer 4-bar dark timber frame + shoji grid lattice bars standing cleanly proud of the glass
-        bar_d = 0.09
-        bar_t = 0.09
-        off_v = Vector((0.0, frame_proud, 0.0)) if along_x else Vector((frame_proud, 0.0, 0.0))
-
-        # Top header & bottom sill + vertical jambs
-        for z_off in (-win_h * 0.5, win_h * 0.5):
-            bp = rot_m @ (local_pos + off_v + Vector((0.0, 0.0, z_off)))
-            bs = (win_w + bar_t * 1.4, bar_d, bar_t) if along_x else (bar_d, win_w + bar_t * 1.4, bar_t)
-            add_box(col, f"{name}_{tag}_HFrame_{z_off:.2f}", bp, bs, (0.0, 0.0, rot_z), mats["timber"])
-        for x_off in (-win_w * 0.5, win_w * 0.5):
-            d_off = Vector((x_off, 0.0, 0.0)) if along_x else Vector((0.0, x_off, 0.0))
-            bp = rot_m @ (local_pos + off_v + d_off)
-            bs = (bar_t, bar_d, win_h + bar_t) if along_x else (bar_d, bar_t, win_h + bar_t)
-            add_box(col, f"{name}_{tag}_VFrame_{x_off:.2f}", bp, bs, (0.0, 0.0, rot_z), mats["timber"])
-
-        # Fine inner shoji lattice mullions (central vertical + mid horizontal muntin)
-        m_size_v = (0.055, bar_d * 0.85, win_h) if along_x else (bar_d * 0.85, 0.055, win_h)
-        add_box(col, f"{name}_{tag}_MunV", rot_m @ (local_pos + off_v), m_size_v, (0.0, 0.0, rot_z), mats["timber"])
-        m_size_h = (win_w, bar_d * 0.85, 0.055) if along_x else (bar_d * 0.85, win_w, 0.055)
-        add_box(col, f"{name}_{tag}_MunH", rot_m @ (local_pos + off_v), m_size_h, (0.0, 0.0, rot_z), mats["timber"])
-
-    # Clean Shoji Windows centered well below the 0.78*h lintel beam
-    win_h = min(1.05, h * 0.36)
-    win_z = h * 0.45
-
-    dw = min(1.75, w * 0.28)
-    dh = min(2.15, h * 0.66)
-
-    for face_idx, (ny_sign, span, along_x) in enumerate([
-        (-1.0, w, True),
-        (1.0, w, True),
-        (-1.0, d, False),
-        (1.0, d, False),
-    ]):
-        wall_dist = (d * 0.5 - 0.05) if along_x else (w * 0.5 - 0.05)
-        if door_front and face_idx == 0:
-            # Place one clean window centered in each side wall wing flanking the doorway (never overlapping door!)
-            wing_span = (w * 0.5 - 0.24) - (dw * 0.5 + 0.22)
-            if wing_span >= 1.05:
-                fw_w = min(1.20, wing_span * 0.68)
-                center_off = dw * 0.5 + 0.22 + wing_span * 0.5
-                for sx in (-1.0, 1.0):
-                    lp = Vector((sx * center_off, -wall_dist, win_z))
-                    add_shoji_window(f"FWin_{sx:.0f}", lp, fw_w, win_h, True, -1.0)
-            continue
-
-        count = windows_per_side if along_x else max(1, windows_per_side - 1)
-        side_win_w = min(1.25, (span - 1.2) / max(1, count) * 0.58)
-        for i in range(count):
-            t = (i + 1) / (count + 1) - 0.5
-            offset = t * (span - 0.9)
-            lp = Vector((offset, ny_sign * wall_dist, win_z)) if along_x else Vector((ny_sign * wall_dist, offset, win_z))
-            add_shoji_window(f"Win_{face_idx}_{i}", lp, side_win_w, win_h, along_x, ny_sign)
-
-    # Detailed Japanese Double Sliding Shoji Entrance Door on Front (-Y local)
-    if door_front:
-        dy = -(d * 0.5 - 0.05)
-        # Outer timber door jambs + header + wooden kick sill standing cleanly proud
-        for sx in (-1.0, 1.0):
-            add_box(col, f"{name}_DoorJamb_{sx}", rot_m @ Vector((sx * (dw * 0.5 + 0.06), dy - 0.03, dh * 0.5 + 0.04)), (0.14, 0.14, dh + 0.08), (0.0, 0.0, rot_z), p_mat)
-        add_box(col, f"{name}_DoorLintel", rot_m @ Vector((0.0, dy - 0.04, dh + 0.10)), (dw + 0.36, 0.18, 0.16), (0.0, 0.0, rot_z), p_mat)
-        add_box(col, f"{name}_DoorSill", rot_m @ Vector((0.0, dy - 0.03, 0.06)), (dw + 0.24, 0.16, 0.10), (0.0, 0.0, rot_z), mats["timber"])
-
-        # Lower cedar wood door kick panels (0.08..0.82m) + upper glowing shoji door panels (0.82..dh)
-        kick_h = dh * 0.36
-        pane_h = dh - kick_h - 0.08
-        add_box(col, f"{name}_DoorKick", rot_m @ Vector((0.0, dy, 0.08 + kick_h * 0.5)), (dw, 0.08, kick_h), (0.0, 0.0, rot_z), mats["wood_warm"])
-        add_box(col, f"{name}_DoorGlow", rot_m @ Vector((0.0, dy, 0.08 + kick_h + pane_h * 0.5)), (dw, 0.07, pane_h), (0.0, 0.0, rot_z), mats["shoji_glow"])
-        # Center sliding door seam stile + upper shoji transom muntins
-        add_box(col, f"{name}_DoorMidSeam", rot_m @ Vector((0.0, dy - 0.03, dh * 0.5 + 0.04)), (0.09, 0.11, dh), (0.0, 0.0, rot_z), mats["timber"])
-        add_box(col, f"{name}_DoorMidRail", rot_m @ Vector((0.0, dy - 0.03, 0.08 + kick_h)), (dw, 0.11, 0.08), (0.0, 0.0, rot_z), mats["timber"])
-        add_box(col, f"{name}_DoorShojiH", rot_m @ Vector((0.0, dy - 0.025, 0.08 + kick_h + pane_h * 0.5)), (dw, 0.09, 0.055), (0.0, 0.0, rot_z), mats["timber"])
-        for sx in (-0.25, 0.25):
-            add_box(col, f"{name}_DoorShojiV_{sx}", rot_m @ Vector((dw * sx, dy - 0.025, 0.08 + kick_h + pane_h * 0.5)), (0.05, 0.09, pane_h), (0.0, 0.0, rot_z), mats["timber"])
-
-    if add_porch:
-        pw, pd = w + 1.15, d + 1.15
-        add_box(col, f"{name}_Deck", (cx, cy, cz - 0.05), (pw, pd, 0.26), (0.0, 0.0, rot_z), mats["wood_warm"])
 
 
 def add_hanging_lantern(col, name, anchor_pos, rot_z, mats, scale=1.0, cord_len=0.34):
@@ -802,27 +729,43 @@ def build_village_house(col, col_objs, name, x, y, rot_z, mats, w=6.8, d=5.6, st
     add_box(col, f"{name}_Step", step_p, (min(3.0, w * 0.42), 1.1, 0.42), (0.0, 0.0, rot_z), mats["stone_step"], walkable_list=walk_objs)
 
     roof_mat = mats["roof_teal"] if teal_roof else mats["roof_slate"]
+    noren_mat = mats["awning_teal"] if teal_roof else mats["awning_red"]
     pk = "lacquer_red" if red_pillars else "timber"
 
     h1 = 3.2
-    build_building_body(col, col_objs, f"{name}_S1", (x, y, plinth_top), w, d, h1, rot_z, mats, pillar_mat_key=pk, add_porch=True, door_front=True, windows_per_side=2)
+    build_building_body(
+        col, col_objs, f"{name}_S1", (x, y, plinth_top), w, d, h1, rot_z, mats,
+        pillar_mat_key=pk, add_porch=True, door_front=True, windows_per_side=2,
+        archetype="machiya", story_idx=0, add_balcony=False, add_noren=True, awning_mat=noren_mat,
+    )
 
     # Hanging front paper lantern suspended from a timber wall bracket beside the door
-    br_p = rot_m @ Vector((1.2, -(d * 0.5 + 0.24), h1 - 0.16))
+    br_p = rot_m @ Vector((1.55, -(d * 0.5 + 0.24), h1 - 0.20))
     add_box(col, f"{name}_LanBracket", br_p, (0.08, 0.62, 0.08), (0.0, 0.0, rot_z), mats["timber"])
-    lan_anchor = rot_m @ Vector((1.2, -(d * 0.5 + 0.50), h1 - 0.18))
+    lan_anchor = rot_m @ Vector((1.55, -(d * 0.5 + 0.50), h1 - 0.22))
     add_hanging_lantern(col, f"{name}_Lantern", lan_anchor, rot_z, mats, scale=0.88, cord_len=0.20)
 
     if stories == 1:
         build_curved_roof(col, f"{name}_Roof1", (x, y, plinth_top + h1), w, d, 2.25, overhang=1.15, flare=0.45, mat_roof=roof_mat, mat_trim=mats["roof_trim"], mat_wood=mats["wood_warm"], mat_gold=mats["gold"], rot_z=rot_z)
+        # Front Chidori-hafu triangular roof dormer gable on wider cottages
+        if w >= 6.4:
+            g_mat = Matrix.Translation((x, y, plinth_top + h1 + 0.18)) @ Matrix.Rotation(rot_z, 4, "Z") @ Matrix.Translation((0.0, -(d * 0.5 + 0.18), 0.0))
+            rule_chidori_hafu_gable(add_box, col, f"{name}_Gable1", Scope(g_mat, 2.2, 1.2, 1.1), mats, roof_mat, scale=0.72, add_gold_crest=red_pillars)
     else:
         # 1st floor skirt awning eave
         build_curved_roof(col, f"{name}_SkirtRoof", (x, y, plinth_top + h1 - 0.05), w, d, 1.15, overhang=1.15, flare=0.35, mat_roof=roof_mat, mat_trim=mats["roof_trim"], mat_wood=mats["wood_warm"], rot_z=rot_z)
         h2 = 2.7
         w2, d2 = w * 0.78, d * 0.78
         z2 = plinth_top + h1 + 0.55
-        build_building_body(col, col_objs, f"{name}_S2", (x, y, z2), w2, d2, h2, rot_z, mats, pillar_mat_key=pk, add_porch=True, door_front=False, windows_per_side=2)
+        build_building_body(
+            col, col_objs, f"{name}_S2", (x, y, z2), w2, d2, h2, rot_z, mats,
+            pillar_mat_key=pk, add_porch=True, door_front=False, windows_per_side=2,
+            archetype="machiya", story_idx=1, add_balcony=True, dense_brackets=True,
+        )
         build_curved_roof(col, f"{name}_Roof2", (x, y, z2 + h2), w2, d2, 2.15, overhang=1.1, flare=0.48, mat_roof=roof_mat, mat_trim=mats["roof_trim"], mat_wood=mats["wood_warm"], mat_gold=mats["gold"], rot_z=rot_z)
+        # Iconic front decorative Chidori-hafu gable dormer crowning the 2-story machiya roof
+        g_mat = Matrix.Translation((x, y, z2 + h2 + 0.16)) @ Matrix.Rotation(rot_z, 4, "Z") @ Matrix.Translation((0.0, -(d2 * 0.5 + 0.12), 0.0))
+        rule_chidori_hafu_gable(add_box, col, f"{name}_Gable2", Scope(g_mat, 2.4, 1.2, 1.2), mats, roof_mat, scale=0.78, add_gold_crest=True)
 
 
 def build_pagoda_tower(col, col_objs, name, x, y, rot_z, mats, tiers=2, base_w=6.2, z_override=None, red_style=True, walk_objs=None):
@@ -854,6 +797,11 @@ def build_pagoda_tower(col, col_objs, name, x, y, rot_z, mats, tiers=2, base_w=6
             add_porch=True,
             door_front=(t == 0),
             windows_per_side=1 if cur_w < 5.0 else 2,
+            archetype="pagoda",
+            story_idx=t,
+            add_balcony=True,
+            balcony_open_front=(t == 0),
+            dense_brackets=True,
         )
         is_top = (t == tiers - 1)
         build_curved_roof(
@@ -923,11 +871,11 @@ def build_summit_grand_keep(col, col_objs, walk_objs, x, y, z0, mats):
     for sx in (-3.6, 3.6):
         add_box(col, f"SummitKeep_Cheek_{sx}", (x + sx, y - 7.8, z0 + 0.75), (0.9, 3.2, 1.5), (0.0, 0.0, 0.0), mats["stone_plinth"], collider_list=col_objs)
 
-    # Central 3 tiers of the Grand Keep
+    # Central 3 tiers of the Grand Keep (Tier 2 has an authentic rectangular Irimoya castle ridge for the twin Shachihoko)
     tiers = [
         (10.8, 9.2, 3.9, 1.45, 0.0),
         (8.0, 7.0, 3.1, 1.30, 0.0),
-        (5.4, 5.0, 2.7, 2.40, 3.4),
+        (6.4, 4.6, 2.7, 2.35, 3.0),
     ]
     cur_z = plinth_top
     for idx, (tw, td, th, roof_h, spire) in enumerate(tiers):
@@ -945,6 +893,10 @@ def build_summit_grand_keep(col, col_objs, walk_objs, x, y, z0, mats):
             add_porch=True,
             door_front=(idx == 0),
             windows_per_side=3 if idx == 0 else 2,
+            archetype="keep",
+            story_idx=idx,
+            add_balcony=(idx >= 1),
+            dense_brackets=True,
         )
         build_curved_roof(
             col,
@@ -960,16 +912,36 @@ def build_summit_grand_keep(col, col_objs, walk_objs, x, y, z0, mats):
             mat_wood=mats["wood_warm"],
             mat_gold=mats["gold"],
             rot_z=0.0,
-            is_square_pagoda=(idx == 2),
+            is_square_pagoda=False,
             spire_h=spire,
         )
+        # Iconic Tenshukaku Castle Chidori-hafu triangular roof gables sitting cleanly on the lower eave slope
+        if idx == 0:
+            for ang, off_d in ((0.0, td * 0.5), (math.pi, td * 0.5), (-math.pi * 0.5, tw * 0.5), (math.pi * 0.5, tw * 0.5)):
+                gm = Matrix.Translation((x, y, cur_z + th + 0.04)) @ Matrix.Rotation(ang, 4, "Z") @ Matrix.Translation((0.0, -(off_d + 0.48), 0.0))
+                rule_chidori_hafu_gable(add_box, col, f"SummitKeep_T0Gable_{ang:.1f}", Scope(gm, 2.8, 1.4, 1.4), mats, mats["roof_slate"], scale=0.88, add_gold_crest=True)
+        elif idx == 1:
+            for ang in (0.0, math.pi):
+                gm = Matrix.Translation((x, y, cur_z + th + 0.04)) @ Matrix.Rotation(ang, 4, "Z") @ Matrix.Translation((0.0, -(td * 0.5 + 0.42), 0.0))
+                rule_chidori_hafu_gable(add_box, col, f"SummitKeep_T1Gable_{ang:.1f}", Scope(gm, 2.4, 1.3, 1.3), mats, mats["roof_slate"], scale=0.76, add_gold_crest=True)
+        else:
+            # Twin golden Shachihoko guardian finials seated directly on the ends of the solid Irimoya roof ridge!
+            hw_top = tw * 0.5 + (1.45 - idx * 0.14)
+            hd_top = td * 0.5 + (1.45 - idx * 0.14)
+            r_len = max(1.2, (hw_top - hd_top * 0.72) * 2.05)
+            rm = Matrix.Translation((x, y, cur_z + th + roof_h + 0.24))
+            rule_shachihoko_finials(add_box, col, "SummitKeep_Shachihoko", Scope(rm, tw, td, 1.0), mats, ridge_half_len=r_len * 0.5 - 0.08, scale=0.95)
         cur_z += th + 0.65
 
-    # Symmetrical Left & Right Vermilion Pavilion Wings
+    # Symmetrical Left & Right Vermilion Pavilion Wings (full Shape Grammar sanctuary bays!)
     for sx, wname in ((-9.8, "WestWing"), (9.8, "EastWing")):
         wz = z0 + 0.75
         add_box(col, f"{wname}_Plinth", (x + sx, y + 0.5, wz - 0.7), (6.8, 6.2, 1.6), (0.0, 0.0, 0.0), mats["stone_plinth"], collider_list=col_objs)
-        build_building_body(col, col_objs, f"{wname}_Body", (x + sx, y + 0.5, wz), 5.8, 5.2, 3.0, 0.0, mats, pillar_mat_key="lacquer_red", add_porch=True, door_front=True, windows_per_side=1)
+        build_building_body(
+            col, col_objs, f"{wname}_Body", (x + sx, y + 0.5, wz), 5.8, 5.2, 3.0, 0.0, mats,
+            pillar_mat_key="lacquer_red", add_porch=True, door_front=True, windows_per_side=1,
+            archetype="pagoda", story_idx=0, add_balcony=True, balcony_open_front=True, dense_brackets=True,
+        )
         build_curved_roof(col, f"{wname}_Roof", (x + sx, y + 0.5, wz + 3.0), 5.8, 5.2, 2.0, overhang=1.05, flare=0.45, mat_roof=mats["roof_slate"], mat_trim=mats["roof_trim"], mat_wood=mats["wood_warm"], mat_gold=mats["gold"])
 
 
@@ -2009,12 +1981,16 @@ def load_sakura_prefabs(tmp_col):
         if all(o not in pair for pair in prefabs) and o.type != "MESH":
             bpy.data.objects.remove(o, do_unlink=True)
 
+    trunk_attr = ""
     canopy_attr = ""
+    if prefabs and prefabs[0][0].data.color_attributes:
+        trunk_attr = prefabs[0][0].data.color_attributes[0].name
     if prefabs and prefabs[0][1].data.color_attributes:
         canopy_attr = prefabs[0][1].data.color_attributes[0].name
     for mat in bpy.data.materials:
         if "anime" in mat.name.lower() or "blossom" in mat.name.lower():
             mat.blend_method = "OPAQUE"
+            mat.use_backface_culling = False
             if mat.use_nodes and mat.node_tree and canopy_attr:
                 for n in mat.node_tree.nodes:
                     if n.type == "VERTEX_COLOR":
@@ -2022,6 +1998,10 @@ def load_sakura_prefabs(tmp_col):
         elif "tronc" in mat.name.lower():
             mat.blend_method = "OPAQUE"
             mat.use_backface_culling = False
+            if mat.use_nodes and mat.node_tree and trunk_attr:
+                for n in mat.node_tree.nodes:
+                    if n.type == "VERTEX_COLOR":
+                        n.layer_name = trunk_attr
     return prefabs
 
 

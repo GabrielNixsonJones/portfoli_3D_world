@@ -8,6 +8,15 @@ import { CameraRig, FreeCamInfo } from './CameraRig';
 import { AmbientLife } from './AmbientLife';
 import { PlayerController } from './PlayerController';
 import { TeleportEffect } from './TeleportEffect';
+import { PbrMaterialSystem } from './PbrMaterialSystem';
+import { InstancingSystem } from './InstancingSystem';
+import { TranslucencyAndLanternSystem, DistrictLightDef } from './TranslucencyAndLanterns';
+import {
+  SoftShadowAndAoSystem,
+  installContactHardeningShadows,
+} from './SoftShadowAndAoSystem';
+import { CinematicFinishSystem } from './CinematicFinishSystem';
+import { PerformanceGovernor, QualityProfile, QualityTier } from './PerformanceGovernor';
 import { normalizeHour, parseDefaultTimeOfDay, sampleAtmosphere } from './dayNightCycle';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
@@ -31,6 +40,7 @@ export interface WorldCallbacks {
   onReady: (clipNames: string[], mapSnapshot: HTMLCanvasElement, mapBounds: MapBounds) => void;
   onProximityChange: (landmark: LandmarkDef | null, playerPos: THREE.Vector3) => void;
   onLandmarkSelect: (landmark: LandmarkDef) => void;
+  onQualityChange?: (profile: QualityProfile) => void;
 }
 
 export class WorldApp {
@@ -40,17 +50,28 @@ export class WorldApp {
   private readonly ocean: OceanSystem;
   private readonly ambient: AmbientLife;
   private readonly teleportEffect: TeleportEffect;
+  private readonly pbrMaterials: PbrMaterialSystem;
+  private readonly instancing: InstancingSystem;
+  private readonly translucencyAndLanterns: TranslucencyAndLanternSystem;
+  private readonly softShadowAndAo: SoftShadowAndAoSystem;
+  private readonly cinematicFinish: CinematicFinishSystem;
+  private readonly perfGovernor: PerformanceGovernor;
   private readonly raycaster = new THREE.Raycaster();
   private readonly clock = new THREE.Clock();
+  private lastRenderTimeMs = 0;
+  private readonly minFrameMs = 1000 / 60 - 1.5; // Locked 60 FPS cap with vsync jitter tolerance
+  private readonly refractionSkipList: THREE.Object3D[] = [];
 
   private player: PlayerController | null = null;
   private walkMeshes: THREE.Mesh[] = [];
   private activeLandmark: LandmarkDef | null = null;
   private inspectedLandmark: LandmarkDef | null = null;
   private freeCamMode = false;
+  private overviewMode = false;
   private mapOpen = false;
   private portfolioMode = true;
   private isWorldReady = false;
+  private readonly keyLightDirPos = new THREE.Vector3(-85, 112, -135);
 
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly keyLight: THREE.DirectionalLight;
@@ -58,7 +79,6 @@ export class WorldApp {
   private readonly heroKeyLight: THREE.PointLight;
   private readonly heroRimLight: THREE.PointLight;
   private heroLightIntensity = 1.0;
-  private readonly villageGlows: { light: THREE.PointLight; baseIntensity: number }[] = [];
   private readonly shojiMats: THREE.MeshStandardMaterial[] = [];
   private readonly lanternMats: THREE.MeshStandardMaterial[] = [];
   private readonly sakuraMats: THREE.MeshStandardMaterial[] = [];
@@ -77,12 +97,21 @@ export class WorldApp {
   constructor(canvas: HTMLCanvasElement, callbacks: WorldCallbacks) {
     this.callbacks = callbacks;
 
+    // Upgrade PCFSoftShadowMap to IGN-rotated 16-tap Vogel-disk Contact-Hardening Soft Shadows (PCSS)
+    // before any WebGL shaders are compiled.
+    installContactHardeningShadows();
+
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.perfGovernor = new PerformanceGovernor(this.renderer, (profile, reason) => {
+      this.applyQualityProfile(profile, reason);
+    });
+    const initialProfile = this.perfGovernor.profile;
+
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, initialProfile.maxPixelRatio));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -93,9 +122,18 @@ export class WorldApp {
     this.scene.background = new THREE.Color('#13294b');
     this.scene.fog = new THREE.Fog('#193660', 120, 340);
 
+    // Procedural PBR Material System + lightweight sky/sun PMREM IBL for metallic gold, roof glaze & samurai armor
+    this.pbrMaterials = new PbrMaterialSystem(this.renderer, initialProfile.pbrHighRes);
+    this.scene.environment = this.pbrMaterials.createProceduralIBL(this.renderer);
+    this.scene.environmentIntensity = 0.62;
+    this.instancing = new InstancingSystem();
+    this.translucencyAndLanterns = new TranslucencyAndLanternSystem(this.scene, 6);
+    this.softShadowAndAo = new SoftShadowAndAoSystem(WORLD_MANIFEST.waterLevel);
+    this.cinematicFinish = new CinematicFinishSystem(this.scene);
+
     this.cameraRig = new CameraRig(window.innerWidth / window.innerHeight, canvas);
 
-    // Dynamic Day-Night Cycle lighting + warm village hearth glow
+    // Dynamic Day-Night Cycle lighting
     this.hemiLight = new THREE.HemisphereLight('#85b6ff', '#1b2b46', 1.05);
     this.scene.add(this.hemiLight);
 
@@ -103,15 +141,18 @@ export class WorldApp {
     this.keyLight = new THREE.DirectionalLight('#fff2d6', 2.25);
     this.keyLight.position.copy(moonDir);
     this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.set(2048, 2048);
-    this.keyLight.shadow.camera.near = 20;
-    this.keyLight.shadow.camera.far = 420;
+    this.keyLight.shadow.mapSize.set(initialProfile.shadowMapSize, initialProfile.shadowMapSize);
+    this.keyLight.shadow.camera.near = 10;
+    this.keyLight.shadow.camera.far = 380;
     this.keyLight.shadow.camera.left = -155;
     this.keyLight.shadow.camera.right = 155;
     this.keyLight.shadow.camera.top = 155;
     this.keyLight.shadow.camera.bottom = -155;
-    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.bias = -0.00025;
+    this.keyLight.shadow.normalBias = 0.032;
+    this.keyLight.shadow.radius = 1.35;
     this.scene.add(this.keyLight);
+    this.scene.add(this.keyLight.target);
 
     this.rimLight = new THREE.DirectionalLight('#62a8ff', 0.55);
     this.rimLight.position.set(85, 45, 95);
@@ -126,24 +167,6 @@ export class WorldApp {
     this.heroRimLight.position.set(1.9, 2.7, 75.8);
     this.scene.add(this.heroRimLight);
 
-    const addGlow = (col: string, intensity: number, dist: number, x: number, y: number, z: number) => {
-      const pt = new THREE.PointLight(col, intensity, dist, 1.5);
-      pt.position.set(x, y, z);
-      this.scene.add(pt);
-      this.villageGlows.push({ light: pt, baseIntensity: intensity });
-    };
-    addGlow('#4ef5dc', 8.5, 22, 0, 3.0, 78);      // Moonstone Pier Dais
-    addGlow('#ffae52', 7.5, 26, 0, 3.8, 68.5);    // Pier Torii
-    addGlow('#ffb660', 8.0, 32, 0, 5.5, 34.0);    // Lower Market Square
-    addGlow('#ffb660', 8.0, 34, 0, 10.5, -4.0);   // Mid Village Terrace
-    addGlow('#58e6ff', 7.5, 28, 30.5, 5.0, 14.0); // Waterfall Lagoon Mist Glow
-    addGlow('#ffd184', 9.0, 38, 0, 19.5, -40.0);  // Summit Sanctuary Keep
-    addGlow('#ffba66', 9.0, 34, 0, 14.5, -106.5); // Imperial Red Pavilion
-    addGlow('#ffb660', 7.0, 26, -23.5, 11.8, -97.5); // Garden West Torii
-    addGlow('#ffb660', 6.5, 26, 24.5, 11.8, -100.5); // Garden East Zen Court
-    addGlow('#58e6ff', 6.5, 26, 45.5, 4.5, -80.5);  // NE Garden Waterfall Mist Glow
-    addGlow('#58e6ff', 6.5, 26, -46.5, 4.5, -80.5); // NW Garden Waterfall Mist Glow
-
     this.ocean = new OceanSystem(WORLD_MANIFEST.waterLevel, moonDir);
     this.scene.add(this.ocean.mesh);
 
@@ -153,6 +176,9 @@ export class WorldApp {
     );
     this.scene.add(this.ambient.group);
     this.teleportEffect = new TeleportEffect(this.scene);
+
+    // Apply initial GPU-detected quality profile across Ocean, GTAO, God-Rays, Shadows & Petals
+    this.applyQualityProfile(initialProfile, `detected:${this.perfGovernor.gpuName}`);
     this.applyAtmosphere(this.timeOfDay);
 
     this.bindEvents(canvas);
@@ -198,6 +224,7 @@ export class WorldApp {
   }
 
   public setOverviewMode(enabled: boolean): void {
+    this.overviewMode = enabled;
     this.cameraRig.setOverviewMode(enabled);
   }
 
@@ -260,6 +287,42 @@ export class WorldApp {
     }
   }
 
+  public getQualityProfile(): QualityProfile {
+    return this.perfGovernor.profile;
+  }
+
+  public cycleQuality(): QualityProfile {
+    return this.perfGovernor.cycleTier();
+  }
+
+  public setQualityTier(tier: QualityTier): QualityProfile {
+    this.perfGovernor.setManualTier(tier);
+    return this.perfGovernor.profile;
+  }
+
+  private applyQualityProfile(profile: QualityProfile, reason: string): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, profile.maxPixelRatio));
+    this.renderer.setSize(w, h, false);
+
+    if (this.keyLight.shadow.mapSize.x !== profile.shadowMapSize) {
+      this.keyLight.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
+      this.keyLight.shadow.map?.dispose();
+      this.keyLight.shadow.map = null;
+    }
+
+    this.ocean.setQuality(this.renderer, profile.refractionEnabled, profile.refractionScale, w, h);
+    this.softShadowAndAo.setQuality(profile.aoEnabled, profile.aoScale, profile.shadowHalfExtent, w, h);
+    this.cinematicFinish.setQuality(profile.godRaysEnabled, profile.godRayScale, w, h);
+    this.ambient.setPetalCount(profile.petalCount);
+
+    console.info(
+      `[WorldApp] Quality -> ${profile.label} (${reason}) | dpr<=${profile.maxPixelRatio} | shadow=${profile.shadowMapSize} | refraction=${profile.refractionEnabled ? profile.refractionScale : 'analytic'} | AO=${profile.aoEnabled} | godRays=${profile.godRaysEnabled}`
+    );
+    this.callbacks.onQualityChange?.(profile);
+  }
+
   public getFreeCamInfo(): FreeCamInfo {
     return this.cameraRig.getFreeCamInfo();
   }
@@ -316,6 +379,7 @@ export class WorldApp {
 
     this.keyLight.color.copy(atmo.keyLightColor);
     this.keyLight.intensity = atmo.keyLightIntensity;
+    this.keyLightDirPos.copy(atmo.keyLightPos);
     this.keyLight.position.copy(atmo.keyLightPos);
 
     this.rimLight.color.copy(atmo.rimLightColor);
@@ -323,11 +387,12 @@ export class WorldApp {
 
     this.ocean.applyAtmosphere(atmo);
     this.ambient.applyAtmosphere(atmo);
+    this.translucencyAndLanterns.applyAtmosphere(atmo);
+    this.softShadowAndAo.applyAtmosphere(atmo);
+    this.cinematicFinish.applyAtmosphere(atmo);
 
     const glowWeight = atmo.nightFactor;
-    for (const item of this.villageGlows) {
-      item.light.intensity = item.baseIntensity * glowWeight;
-    }
+    this.scene.environmentIntensity = 0.88 - 0.48 * glowWeight;
     for (const m of this.shojiMats) {
       m.emissiveIntensity = 0.08 + 1.42 * glowWeight;
     }
@@ -364,6 +429,9 @@ export class WorldApp {
     this.callbacks.onProgress(0.15, 'Sculpting the Coastal Island...');
     const worldGltf = await loader.loadAsync('./models/island_world.glb');
 
+    this.callbacks.onProgress(0.32, 'Synthesizing PBR textures & GPU instancing...');
+    const pbrStats = this.pbrMaterials.applyToWorld(worldGltf.scene);
+
     const cameraOccluders: THREE.Mesh[] = [];
     const skipCamMat = new Set([
       'leaf',
@@ -373,9 +441,17 @@ export class WorldApp {
       'shoji_warm_glow',
       'spirit_jade',
       'AnimeSakuraBlossomMat',
+      'jabami_tronc_mat',
       'Nature | face colors',
       'bamboo_fence_green',
     ]);
+
+    // Convert repeated nature/tree/rock/shrub/flower meshes into true GPU InstancedMesh batches
+    const instStats = this.instancing.consolidateRepeatedMeshes(
+      worldGltf.scene,
+      skipCamMat,
+      cameraOccluders
+    );
 
     worldGltf.scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
@@ -388,15 +464,16 @@ export class WorldApp {
         for (const m of mats) {
           if (m && m.name === 'AnimeSakuraBlossomMat' && 'roughness' in m) {
             const std = m as THREE.MeshStandardMaterial;
-            std.roughness = 0.88;
-            std.emissive.set('#ff9fc5');
-            std.emissiveIntensity = 0.16;
+            std.roughness = 0.86;
+            std.side = THREE.DoubleSide;
+            std.emissive.set('#ff8ec0');
+            std.emissiveIntensity = 0.14;
             std.needsUpdate = true;
             if (!this.sakuraMats.includes(std)) this.sakuraMats.push(std);
           } else if (m && m.name === 'jabami_tronc_mat' && 'color' in m) {
             const trunk = m as THREE.MeshStandardMaterial;
-            trunk.color.set('#e6d8cc');
-            trunk.roughness = 0.88;
+            trunk.color.set('#ffffff');
+            trunk.roughness = 0.90;
             trunk.needsUpdate = true;
           } else if (m && m.name === 'shoji_warm_glow' && 'emissiveIntensity' in m) {
             const std = m as THREE.MeshStandardMaterial;
@@ -410,7 +487,7 @@ export class WorldApp {
           }
         }
 
-        if (!skipCamMat.has(matName)) {
+        if (!(mesh as THREE.InstancedMesh).isInstancedMesh && !skipCamMat.has(matName)) {
           const geo = mesh.geometry as THREE.BufferGeometry & { boundsTree?: MeshBVH };
           if (!geo.boundsTree) {
             geo.boundsTree = new MeshBVH(geo);
@@ -446,6 +523,48 @@ export class WorldApp {
       throw new Error('Collider meshes missing');
     }
 
+    // Scatter GPU-instanced wind-swaying grass tufts & fallen sakura wildflowers across grassy slopes (2 draw calls total!)
+    const prof = this.perfGovernor.profile;
+    const meadowStats = this.instancing.populateMeadowFoliage(
+      worldGltf.scene,
+      WORLD_MANIFEST.waterLevel,
+      walkBvh,
+      obsBvh,
+      prof.meadowGrassCount,
+      prof.meadowFlowerCount
+    );
+    this.scene.add(this.instancing.meadowGroup);
+
+    // Unified dynamic PointLight pool: merges all extracted lanterns + district accent glows (slashes PointLights 21 -> 10!)
+    const districtLights: DistrictLightDef[] = [
+      { color: '#4ef5dc', intensity: 8.5, distance: 22, position: [0, 3.0, 78] },       // Moonstone Pier Dais
+      { color: '#ffae52', intensity: 6.4, distance: 26, position: [0, 3.8, 68.5] },     // Pier Torii
+      { color: '#ffb660', intensity: 6.8, distance: 32, position: [0, 5.5, 34.0] },     // Lower Market Square
+      { color: '#ffb660', intensity: 6.8, distance: 34, position: [0, 10.5, -4.0] },    // Mid Village Terrace
+      { color: '#58e6ff', intensity: 7.5, distance: 28, position: [30.5, 5.0, 14.0] },  // Waterfall Lagoon Mist
+      { color: '#ffd184', intensity: 7.5, distance: 36, position: [0, 19.5, -40.0] },   // Summit Sanctuary Keep
+      { color: '#ffba66', intensity: 7.0, distance: 32, position: [0, 14.5, -106.5] },  // Imperial Red Pavilion
+      { color: '#58e6ff', intensity: 6.5, distance: 26, position: [45.5, 4.5, -80.5] }, // NE Garden Waterfall Mist
+      { color: '#58e6ff', intensity: 6.5, distance: 26, position: [-46.5, 4.5, -80.5] },// NW Garden Waterfall Mist
+    ];
+
+    // Attach thin-surface Subsurface Scattering (SSS), living candle washi flicker, volumetric halos & dynamic lantern lights
+    const sssStats = this.translucencyAndLanterns.setupWorld(
+      worldGltf.scene,
+      [this.instancing.meadowGroup],
+      districtLights
+    );
+    const inlandWaterCount = this.ocean.enhanceInlandWater(worldGltf.scene);
+    this.applyAtmosphere(this.timeOfDay);
+
+    console.info(
+      `[WorldApp] Optimized Engine Ready (${prof.label}, ${this.perfGovernor.gpuName}) — ${pbrStats.upgradedMaterials} PBR materials, ` +
+        `${instStats.originalMeshCount} props -> ${instStats.instancedBatchCount} InstancedMesh (-${instStats.drawCallsSaved} draw calls), ` +
+        `+${meadowStats.meadowGrassCount} grass & +${meadowStats.meadowFlowerCount} wildflowers, ` +
+        `${sssStats.sssMaterials} SSS/washi shaders, ${sssStats.extractedLanterns} volumetric lanterns (${sssStats.dynamicLightPoolSize} unified dynamic lights), ` +
+        `adaptive refractive ocean + ${inlandWaterCount} flowing water shaders.`
+    );
+
     this.callbacks.onProgress(0.82, 'Awakening the Samurai...');
     const samuraiGltf = await loader.loadAsync('./models/samurai.glb');
 
@@ -467,6 +586,17 @@ export class WorldApp {
       this.cameraRig.snapTo(this.player.position);
     }
 
+    // Build reusable list of above-water particle/foliage groups to skip during underwater refraction pre-pass
+    // (keep player.group visible so the Samurai receives crisp GTAO & cleanly occludes volumetric god-rays!)
+    this.refractionSkipList.length = 0;
+    this.refractionSkipList.push(
+      this.ambient.group,
+      this.instancing.meadowGroup,
+      this.translucencyAndLanterns.haloGroup,
+      this.cinematicFinish.shaftGroup,
+      this.teleportEffect.group
+    );
+
     // Capture a crisp 1024x1024 top-down orthographic replica of the actual 3D island while preloader is still up
     this.callbacks.onProgress(0.94, 'Charting the Island Map...');
     const mapSnapshot = this.captureTopDownMap();
@@ -487,13 +617,25 @@ export class WorldApp {
     const prevPR = this.renderer.getPixelRatio();
     const prevFog = this.scene.fog;
     const prevAmbientVis = this.ambient.group.visible;
+    const prevHaloVis = this.translucencyAndLanterns.haloGroup.visible;
+    const prevShaftVis = this.cinematicFinish.shaftGroup.visible;
     const prevPlayerVis = this.player ? this.player.group.visible : false;
 
-    // Use crisp sunlit cartographic lighting & hide sky/clouds/player so every roof, stair, bridge & boat reads cleanly
+    // Use crisp sunlit cartographic lighting & full-island shadow coverage so every roof, stair, bridge & boat reads cleanly
     this.scene.fog = null;
     this.ambient.group.visible = false;
+    this.translucencyAndLanterns.haloGroup.visible = false;
+    this.cinematicFinish.shaftGroup.visible = false;
+    this.ocean.setRefractionEnabled(false);
     if (this.player) this.player.group.visible = false;
     this.applyAtmosphere(11.6);
+    this.keyLight.target.position.set(0, 0, -20);
+    this.keyLight.target.updateMatrixWorld();
+    this.keyLight.shadow.camera.left = -155;
+    this.keyLight.shadow.camera.right = 155;
+    this.keyLight.shadow.camera.top = 155;
+    this.keyLight.shadow.camera.bottom = -155;
+    this.keyLight.shadow.camera.updateProjectionMatrix();
     this.ocean.update(0);
 
     const cx = (WORLD_MAP_BOUNDS.minX + WORLD_MAP_BOUNDS.maxX) * 0.5;
@@ -520,6 +662,9 @@ export class WorldApp {
     // Restore live runtime lighting, visibility, and viewport size immediately
     this.scene.fog = prevFog;
     this.ambient.group.visible = prevAmbientVis;
+    this.translucencyAndLanterns.haloGroup.visible = prevHaloVis;
+    this.cinematicFinish.shaftGroup.visible = prevShaftVis;
+    this.ocean.setRefractionEnabled(true);
     if (this.player) this.player.group.visible = prevPlayerVis;
     this.applyAtmosphere(this.timeOfDay);
     this.renderer.setPixelRatio(prevPR);
@@ -533,6 +678,9 @@ export class WorldApp {
       this.cameraRig.camera.aspect = window.innerWidth / window.innerHeight;
       this.cameraRig.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.ocean.resize(this.renderer, window.innerWidth, window.innerHeight);
+      this.softShadowAndAo.resize(window.innerWidth, window.innerHeight);
+      this.cinematicFinish.resize(window.innerWidth, window.innerHeight);
     });
 
     // Click-to-move on walkable island surfaces
@@ -571,10 +719,16 @@ export class WorldApp {
     });
   }
 
-  private animate = (): void => {
+  private animate = (nowMs = performance.now()): void => {
     requestAnimationFrame(this.animate);
+    if (this.lastRenderTimeMs > 0 && nowMs - this.lastRenderTimeMs < this.minFrameMs) {
+      return;
+    }
+    this.lastRenderTimeMs = nowMs;
+
     const dt = this.clock.getDelta();
     const elapsed = this.clock.elapsedTime;
+    this.perfGovernor.tick(dt);
 
     if (this.timeTween) {
       this.timeTween.elapsed += Math.min(dt, 0.05);
@@ -592,7 +746,15 @@ export class WorldApp {
     }
 
     this.ocean.update(elapsed);
-    this.ambient.update(elapsed, dt);
+    this.instancing.update(elapsed);
+    this.cinematicFinish.update(elapsed);
+
+    const activeFocus = this.player
+      ? this.freeCamMode
+        ? this.cameraRig.camera.position
+        : this.player.position
+      : undefined;
+    this.ambient.update(elapsed, dt, activeFocus);
 
     // Smoothly blend hero showcase armor lights (dramatic rim/key at night, subtle natural fill by day)
     const nightBoost = 0.25 + 0.75 * sampleAtmosphere(this.timeOfDay).nightFactor;
@@ -612,7 +774,21 @@ export class WorldApp {
           this.mapOpen ||
           this.teleportEffect.isBlockingInput
       );
-      this.cameraRig.update(this.teleportEffect.cameraTarget ?? this.player.position, dt);
+      const teleportCamTarget = this.teleportEffect.cameraTarget;
+      this.cameraRig.update(
+        teleportCamTarget ?? this.player.position,
+        dt,
+        teleportCamTarget !== null
+      );
+      const focusPos = activeFocus ?? this.player.position;
+      this.translucencyAndLanterns.update(elapsed, dt, focusPos);
+      this.softShadowAndAo.updateShadowFrustum(
+        this.keyLight,
+        this.keyLightDirPos,
+        focusPos,
+        this.overviewMode,
+        dt
+      );
 
       // Proximity check to landmarks
       let closest: LandmarkDef | null = null;
@@ -634,6 +810,15 @@ export class WorldApp {
       );
     }
 
+    this.ocean.renderRefractionPass(
+      this.renderer,
+      this.scene,
+      this.cameraRig.camera,
+      this.refractionSkipList
+    );
     this.renderer.render(this.scene, this.cameraRig.camera);
+    const sceneDepthTex = this.ocean.getDepthTexture();
+    this.softShadowAndAo.renderAO(this.renderer, this.cameraRig.camera, sceneDepthTex);
+    this.cinematicFinish.render(this.renderer, this.cameraRig.camera, sceneDepthTex);
   };
 }

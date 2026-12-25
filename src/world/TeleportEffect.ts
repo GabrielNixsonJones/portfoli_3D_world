@@ -37,11 +37,9 @@ interface BokehMote {
 
 interface CachedMatState {
   mat: THREE.MeshStandardMaterial;
-  transparent: boolean;
-  opacity: number;
-  depthWrite: boolean;
   emissive: THREE.Color;
   emissiveIntensity: number;
+  dissolveUniform: { value: number };
 }
 
 const MAX_PETALS = 520;
@@ -66,7 +64,7 @@ const T_TOTAL = 2.85;
  *    samurai materializes, and flutter naturally to the ground with aerodynamic leaf sway.
  */
 export class TeleportEffect {
-  private readonly group = new THREE.Group();
+  public readonly group = new THREE.Group();
   private readonly petalsMesh: THREE.InstancedMesh;
   private readonly petals: SimulatedPetal[] = [];
 
@@ -105,15 +103,13 @@ export class TeleportEffect {
     this.group.visible = false;
     scene.add(this.group);
 
-    // 1. Curved 3D cupped sakura petals with soft pink-to-pearl-white vertex gradient
+    // 1. Curved 3D cupped sakura petals with lightweight Lambert shading (5x faster on iGPUs than full PBR!)
     const petalGeo = this.createCurvedPetalGeometry();
-    const petalMat = new THREE.MeshStandardMaterial({
+    const petalMat = new THREE.MeshLambertMaterial({
       color: '#ffffff',
       vertexColors: true,
-      roughness: 0.62,
-      metalness: 0.0,
       emissive: new THREE.Color('#ff8ec0'),
-      emissiveIntensity: 0.42,
+      emissiveIntensity: 0.48,
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.92,
@@ -247,30 +243,32 @@ export class TeleportEffect {
   }
 
   /**
-   * Pre-compiles all TeleportEffect shaders & caches samurai materials during initial load
-   * so the very first awakening swirl or teleport runs with ZERO frame hitch.
+   * Pre-compiles ALL TeleportEffect & Samurai dissolve shaders during initial load
+   * so the very first awakening swirl or teleport runs with ZERO hang or shader recompile.
    */
   public prewarm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, playerGroup: THREE.Group): void {
     this.ensureMaterialCache(playerGroup);
     const prevGroupVis = this.group.visible;
-    const prevStates = [
-      this.departRippleInner.visible,
-      this.departRippleOuter.visible,
-      this.departBloom.visible,
+    const meshes = [
+      this.departRippleInner,
+      this.departRippleOuter,
+      this.arriveRippleInner,
+      this.arriveRippleOuter,
+      this.departBloom,
+      this.arriveBloom,
     ];
+    const prevStates = meshes.map((m) => m.visible);
     this.group.visible = true;
-    this.departRippleInner.visible = true;
-    this.departRippleOuter.visible = true;
-    this.departBloom.visible = true;
-    this.departRippleInner.position.set(0, -500, 0);
-    this.departRippleOuter.position.set(0, -500, 0);
-    this.departBloom.position.set(0, -500, 0);
+    for (const m of meshes) {
+      m.visible = true;
+      m.position.set(0, -500, 0);
+    }
 
     renderer.compile(scene, camera);
 
-    this.departRippleInner.visible = prevStates[0];
-    this.departRippleOuter.visible = prevStates[1];
-    this.departBloom.visible = prevStates[2];
+    for (let i = 0; i < meshes.length; i++) {
+      meshes[i].visible = prevStates[i];
+    }
     this.group.visible = prevGroupVis;
   }
 
@@ -533,13 +531,41 @@ export class TeleportEffect {
         if (!m || seen.has(m) || !('emissive' in m) || m.name === 'SamuraiEyesCyanGlow') continue;
         seen.add(m);
         const std = m as THREE.MeshStandardMaterial;
+        const dissolveUniform = { value: 0.0 };
+
+        // Inject a zero-recompile IGN screen-door sakura-stardust dissolve uniform ONCE at load time
+        // so teleportation NEVER flips `transparent` or triggers a multi-second D3D11/ANGLE shader stall!
+        const prevCompile = std.onBeforeCompile;
+        const prevKey = std.customProgramCacheKey;
+        std.customProgramCacheKey = () => {
+          const base = prevKey ? prevKey.call(std) : '';
+          return base ? `${base}_tpDissolve` : 'tpDissolve';
+        };
+        std.onBeforeCompile = (shader, renderer) => {
+          if (prevCompile) prevCompile.call(std, shader, renderer);
+          shader.uniforms.uTeleportDissolve = dissolveUniform;
+          shader.fragmentShader = shader.fragmentShader
+            .replace(
+              '#include <common>',
+              `#include <common>
+              uniform float uTeleportDissolve;`
+            )
+            .replace(
+              '#include <clipping_planes_fragment>',
+              `#include <clipping_planes_fragment>
+              if (uTeleportDissolve > 0.002) {
+                float tpIgn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+                if (tpIgn < uTeleportDissolve) discard;
+              }`
+            );
+        };
+        std.needsUpdate = true;
+
         list.push({
           mat: std,
-          transparent: std.transparent,
-          opacity: std.opacity,
-          depthWrite: std.depthWrite,
           emissive: std.emissive.clone(),
           emissiveIntensity: std.emissiveIntensity,
+          dissolveUniform,
         });
       }
     });
@@ -553,29 +579,25 @@ export class TeleportEffect {
 
     if (alpha <= 0.01) {
       playerGroup.visible = false;
+      for (const item of mats) {
+        item.dissolveUniform.value = 1.0;
+      }
       return;
     }
     playerGroup.visible = true;
 
     const restored = alpha >= 0.995 && glowStrength <= 0.005;
-    const opaqueGlowOnly = alpha >= 0.995 && !restored;
+    const dissolve = restored ? 0.0 : THREE.MathUtils.clamp(1.0 - alpha, 0, 1);
+
+    // Pure uniform-only update: NEVER flips `transparent` or `depthWrite`, guaranteeing zero frame hitch!
     for (const item of mats) {
+      item.dissolveUniform.value = dissolve;
       if (restored) {
-        item.mat.transparent = item.transparent;
-        item.mat.opacity = item.opacity;
-        item.mat.depthWrite = item.depthWrite;
         item.mat.emissive.copy(item.emissive);
         item.mat.emissiveIntensity = item.emissiveIntensity;
-      } else if (opaqueGlowOnly) {
-        // Pure uniform-only shimmer (never flips `transparent`, preventing GPU shader recompilation hitches!)
-        item.mat.emissive.copy(item.emissive).lerp(this.tmpGlowColor, Math.min(1, glowStrength));
-        item.mat.emissiveIntensity = item.emissiveIntensity + glowStrength * 1.15;
       } else {
-        item.mat.transparent = true;
-        item.mat.opacity = item.opacity * alpha;
-        item.mat.depthWrite = alpha > 0.72 ? item.depthWrite : false;
         item.mat.emissive.copy(item.emissive).lerp(this.tmpGlowColor, Math.min(1, glowStrength));
-        item.mat.emissiveIntensity = item.emissiveIntensity + glowStrength * 1.15;
+        item.mat.emissiveIntensity = item.emissiveIntensity + glowStrength * 1.25;
       }
     }
   }

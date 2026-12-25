@@ -90,6 +90,8 @@ export class CameraRig {
   private readonly tmpWorldRay = new THREE.Ray();
   private readonly tmpLocalRay = new THREE.Ray();
   private readonly tmpInvMat = new THREE.Matrix4();
+  private readonly tmpInstMat = new THREE.Matrix4();
+  private readonly tmpInstWorldMat = new THREE.Matrix4();
 
   private isDragging = false;
   private lastPointerX = 0;
@@ -214,7 +216,7 @@ export class CameraRig {
     }
   }
 
-  public update(playerPos: THREE.Vector3, dt: number): void {
+  public update(playerPos: THREE.Vector3, dt: number, suppressOcclusion = false): void {
     const safeDt = Math.min(dt, 0.05);
 
     if (this.portalMode) {
@@ -293,8 +295,9 @@ export class CameraRig {
     this.currentTarget.lerp(this.desiredTarget, smooth);
 
     // Spring-arm raycast (DoubleSide BVH) so camera never clips inside gates, roofs, or walls
+    // Suppressed during rapid high-arc teleport flights so camera glides smoothly without snapping over roofs
     let desiredDist = this.distance;
-    if (!this.overviewMode && this.occluders.length > 0) {
+    if (!this.overviewMode && !suppressOcclusion && this.occluders.length > 0) {
       const horiz = Math.cos(this.pitch) * this.distance;
       const vert = Math.sin(this.pitch) * this.distance;
       this.tmpCamDir.set(
@@ -309,11 +312,37 @@ export class CameraRig {
       for (const mesh of this.occluders) {
         const bvh = (mesh.geometry as THREE.BufferGeometry & { boundsTree?: MeshBVH }).boundsTree;
         if (!bvh) continue;
-        this.tmpInvMat.copy(mesh.matrixWorld).invert();
-        this.tmpLocalRay.copy(this.tmpWorldRay).applyMatrix4(this.tmpInvMat);
-        const hit = bvh.raycastFirst(this.tmpLocalRay, THREE.DoubleSide, 0.25, minHitDist);
-        if (hit && hit.distance < minHitDist) {
-          minHitDist = hit.distance;
+
+        if ((mesh as THREE.InstancedMesh).isInstancedMesh) {
+          const inst = mesh as THREE.InstancedMesh;
+          for (let i = 0; i < inst.count; i++) {
+            inst.getMatrixAt(i, this.tmpInstMat);
+            this.tmpInstWorldMat.multiplyMatrices(inst.matrixWorld, this.tmpInstMat);
+            this.tmpInvMat.copy(this.tmpInstWorldMat).invert();
+            this.tmpLocalRay.copy(this.tmpWorldRay).applyMatrix4(this.tmpInvMat);
+            const localDirLen = this.tmpLocalRay.direction.length();
+            if (localDirLen < 1e-6) continue;
+            this.tmpLocalRay.direction.divideScalar(localDirLen);
+            const hit = bvh.raycastFirst(
+              this.tmpLocalRay,
+              THREE.DoubleSide,
+              0.25 * localDirLen,
+              minHitDist * localDirLen
+            );
+            if (hit) {
+              const worldDist = hit.distance / localDirLen;
+              if (worldDist < minHitDist) {
+                minHitDist = worldDist;
+              }
+            }
+          }
+        } else {
+          this.tmpInvMat.copy(mesh.matrixWorld).invert();
+          this.tmpLocalRay.copy(this.tmpWorldRay).applyMatrix4(this.tmpInvMat);
+          const hit = bvh.raycastFirst(this.tmpLocalRay, THREE.DoubleSide, 0.25, minHitDist);
+          if (hit && hit.distance < minHitDist) {
+            minHitDist = hit.distance;
+          }
         }
       }
 
@@ -322,9 +351,9 @@ export class CameraRig {
       }
     }
 
-    // Pull in rapidly when occluded; glide back out smoothly when clear
-    const armRate = desiredDist < this.clampedDistance ? 18.0 : 5.5;
-    this.clampedDistance += (desiredDist - this.clampedDistance) * (1.0 - Math.exp(-armRate * dt));
+    // Pull in smoothly when occluded; glide back out smoothly when clear
+    const armRate = desiredDist < this.clampedDistance ? 16.0 : 5.5;
+    this.clampedDistance += (desiredDist - this.clampedDistance) * (1.0 - Math.exp(-armRate * safeDt));
 
     this.updateCameraTransform(1.0);
   }

@@ -16,7 +16,24 @@ export class AmbientLife {
   public readonly group = new THREE.Group();
   private readonly clouds: CloudCluster[] = [];
   private readonly petals: THREE.InstancedMesh;
-  private readonly petalData: { pos: THREE.Vector3; speed: number; phase: number; rot: number }[] = [];
+  private readonly petalData: {
+    pos: THREE.Vector3;
+    fallSpeed: number;
+    driftSpeed: number;
+    phase: number;
+    rotSpeed: THREE.Vector3;
+    scale: number;
+    localHero: boolean;
+  }[] = [];
+  private readonly fireflies: THREE.InstancedMesh;
+  private readonly fireflyMat: THREE.MeshBasicMaterial;
+  private readonly fireflyData: {
+    center: THREE.Vector3;
+    radius: number;
+    phase: number;
+    speed: number;
+    bobAmp: number;
+  }[] = [];
   private readonly dummy = new THREE.Object3D();
   private readonly beacons: THREE.Mesh[] = [];
 
@@ -45,6 +62,8 @@ export class AmbientLife {
     this.buildClouds();
     this.buildWaterfallMist();
     this.petals = this.buildPetals();
+    this.fireflies = this.buildIslandFireflies(landmarkPositions);
+    this.fireflyMat = this.fireflies.material as THREE.MeshBasicMaterial;
     this.buildLandmarkBeacons(landmarkPositions);
     if (spawnPos) {
       const origin = new THREE.Vector3(...spawnPos);
@@ -178,6 +197,11 @@ export class AmbientLife {
     this.starMat.opacity = atmo.starOpacity;
     this.starMat.visible = atmo.starOpacity > 0.02;
 
+    // Island twilight fireflies glow softly at dusk/night and rest unseen during midday
+    const fireflyOp = THREE.MathUtils.clamp((atmo.nightFactor - 0.12) / 0.65, 0, 1) * 0.9;
+    this.fireflyMat.opacity = fireflyOp;
+    this.fireflies.visible = fireflyOp > 0.02;
+
     const showMoon = atmo.moonOpacity > 0.02 && atmo.moonPos.y > -25;
     this.moonMesh.visible = showMoon;
     this.moonHalo.visible = showMoon;
@@ -278,23 +302,128 @@ export class AmbientLife {
   }
 
   private buildPetals(): THREE.InstancedMesh {
-    const count = 130;
-    const geo = new THREE.PlaneGeometry(0.24, 0.16);
-    const mat = new THREE.MeshBasicMaterial({
-      color: '#ffb7cb',
+    // Sculpted, gently cupped, heart-notched 3D sakura petal geometry with blush-to-pearl gradient
+    const positions = new Float32Array([
+      // Base claw (0), left cheek (1), right cheek (2), left tip lobe (3), center notch (4), right tip lobe (5), mid-cup (6)
+       0.00,  0.012, -0.105,
+      -0.082, 0.028, -0.015,
+       0.082, 0.028, -0.015,
+      -0.056, 0.008,  0.105,
+       0.00, -0.006,  0.072,
+       0.056, 0.008,  0.105,
+       0.00, -0.014,  0.002,
+    ]);
+    const indices = [
+      0, 6, 1,
+      0, 2, 6,
+      1, 6, 3,
+      6, 4, 3,
+      6, 2, 5,
+      6, 5, 4,
+    ];
+    const baseCol = new THREE.Color('#ff84b5');
+    const midCol = new THREE.Color('#ffc4dc');
+    const tipCol = new THREE.Color('#fff1f7');
+    const colArr = [baseCol, midCol, midCol, tipCol, midCol, tipCol, midCol];
+    const colors = new Float32Array(colArr.length * 3);
+    for (let i = 0; i < colArr.length; i++) {
+      colors[i * 3] = colArr[i].r;
+      colors[i * 3 + 1] = colArr[i].g;
+      colors[i * 3 + 2] = colArr[i].b;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.72,
+      metalness: 0.0,
+      emissive: new THREE.Color('#ff8ebe'),
+      emissiveIntensity: 0.24,
       side: THREE.DoubleSide,
       transparent: true,
+      opacity: 0.94,
+    });
+
+    const totalCount = 460;
+    const localHeroCount = 140; // Lush foreground petal stream drifting around the Samurai / camera!
+    const mesh = new THREE.InstancedMesh(geo, mat, totalCount);
+    mesh.frustumCulled = false;
+
+    const tints = [
+      new THREE.Color('#ffffff'),
+      new THREE.Color('#ffdce9'),
+      new THREE.Color('#ffb8d4'),
+      new THREE.Color('#fff5f9'),
+    ];
+
+    for (let i = 0; i < totalCount; i++) {
+      const localHero = i < localHeroCount;
+      const px = localHero ? (Math.random() - 0.5) * 32 : (Math.random() - 0.5) * 145;
+      const py = localHero ? 0.6 + Math.random() * 14 : 1.5 + Math.random() * 28;
+      const pz = localHero ? 78 + (Math.random() - 0.5) * 32 : -125 + Math.random() * 220;
+
+      this.petalData.push({
+        pos: new THREE.Vector3(px, py, pz),
+        fallSpeed: 0.55 + Math.random() * 0.85,
+        driftSpeed: 1.05 + Math.random() * 1.45,
+        phase: Math.random() * Math.PI * 2,
+        rotSpeed: new THREE.Vector3(
+          1.1 + Math.random() * 2.1,
+          0.9 + Math.random() * 1.8,
+          1.3 + Math.random() * 2.2
+        ),
+        scale: localHero ? 0.85 + Math.random() * 0.65 : 0.95 + Math.random() * 0.85,
+        localHero,
+      });
+      mesh.setColorAt(i, tints[i % tints.length]);
+    }
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    this.group.add(mesh);
+    return mesh;
+  }
+
+  private buildIslandFireflies(landmarkPositions: [number, number, number][]): THREE.InstancedMesh {
+    const count = 110;
+    const geo = new THREE.IcosahedronGeometry(0.068, 1);
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      transparent: true,
       opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
     const mesh = new THREE.InstancedMesh(geo, mat, count);
+    mesh.frustumCulled = false;
+
+    const warmGold = new THREE.Color('#ffd873');
+    const softJade = new THREE.Color('#78ffe0');
+    const sakuraPink = new THREE.Color('#ffb2d4');
+
     for (let i = 0; i < count; i++) {
-      this.petalData.push({
-        pos: new THREE.Vector3((Math.random() - 0.5) * 145, 2 + Math.random() * 26, -130 + Math.random() * 225),
-        speed: 0.75 + Math.random() * 0.95,
-        phase: Math.random() * Math.PI * 2,
-        rot: Math.random() * Math.PI,
+      const anchor = landmarkPositions[i % landmarkPositions.length];
+      const angle = (i * 2.39996) % (Math.PI * 2);
+      const dist = 3.2 + (i % 7) * 2.45;
+      const cx = anchor[0] + Math.cos(angle) * dist;
+      const cz = anchor[2] + Math.sin(angle) * dist;
+      const cy = anchor[1] + 0.9 + (i % 5) * 0.85;
+
+      this.fireflyData.push({
+        center: new THREE.Vector3(cx, cy, cz),
+        radius: 0.8 + (i % 5) * 0.45,
+        phase: i * 1.17,
+        speed: 0.45 + (i % 6) * 0.16,
+        bobAmp: 0.35 + (i % 4) * 0.22,
       });
+
+      const c = i % 5 === 0 ? softJade : i % 7 === 0 ? sakuraPink : warmGold;
+      mesh.setColorAt(i, c);
     }
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     this.group.add(mesh);
     return mesh;
   }
@@ -503,26 +632,74 @@ export class AmbientLife {
     return mesh;
   }
 
-  public update(elapsed: number, dt: number): void {
+  public setPetalCount(count: number): void {
+    this.petals.count = Math.max(60, Math.min(count, this.petalData.length));
+  }
+
+  public update(elapsed: number, dt: number, focusPos?: THREE.Vector3): void {
+    const safeDt = Math.min(dt, 0.05);
     for (const c of this.clouds) {
-      c.group.position.x += c.speed * dt;
+      c.group.position.x += c.speed * safeDt;
       if (c.group.position.x > c.limit) c.group.position.x = -c.limit;
     }
 
+    // Periodic coastal sakura wind-gust wave carrying sculpted petals gracefully across the island
+    const gust = 0.65 + 0.55 * Math.sin(elapsed * 0.42) + 0.25 * Math.sin(elapsed * 1.15);
+    const fx = focusPos ? focusPos.x : 0;
+    const fy = focusPos ? focusPos.y : 1.0;
+    const fz = focusPos ? focusPos.z : 78;
+
     for (let i = 0; i < this.petalData.length; i++) {
       const p = this.petalData[i];
-      p.pos.y -= p.speed * dt;
-      p.pos.x += Math.sin(elapsed * 0.9 + p.phase) * 0.75 * dt;
-      p.pos.z += Math.cos(elapsed * 0.7 + p.phase) * 0.5 * dt;
-      if (p.pos.y < 0.2) {
-        p.pos.y = 24 + Math.random() * 6;
+      const sway = Math.sin(elapsed * 1.35 + p.phase);
+      const lift = Math.cos(elapsed * 0.92 + p.phase * 1.4);
+
+      p.pos.y -= (p.fallSpeed - lift * 0.22) * safeDt;
+      p.pos.x += (p.driftSpeed * gust + sway * 0.85) * safeDt;
+      p.pos.z += (p.driftSpeed * 0.42 * gust + lift * 0.65) * safeDt;
+
+      if (p.localHero) {
+        // Wrap hero foreground petals smoothly inside a 34m box tracking the Samurai/camera
+        if (p.pos.y < fy - 1.5 || p.pos.y > fy + 16.5) p.pos.y = fy + 9.5 + Math.random() * 6.5;
+        if (p.pos.x > fx + 17) p.pos.x -= 34;
+        if (p.pos.x < fx - 17) p.pos.x += 34;
+        if (p.pos.z > fz + 17) p.pos.z -= 34;
+        if (p.pos.z < fz - 17) p.pos.z += 34;
+      } else {
+        if (p.pos.y < 0.2) p.pos.y = 24 + Math.random() * 7;
+        if (p.pos.x > 75) p.pos.x = -75;
+        if (p.pos.z > 98) p.pos.z = -125;
       }
+
       this.dummy.position.copy(p.pos);
-      this.dummy.rotation.set(elapsed + p.rot, elapsed * 0.8 + p.phase, p.rot);
+      this.dummy.rotation.set(
+        elapsed * p.rotSpeed.x + p.phase,
+        elapsed * p.rotSpeed.y + p.phase * 0.7,
+        Math.sin(elapsed * p.rotSpeed.z + p.phase) * 0.9
+      );
+      this.dummy.scale.setScalar(p.scale);
       this.dummy.updateMatrix();
       this.petals.setMatrixAt(i, this.dummy.matrix);
     }
     this.petals.instanceMatrix.needsUpdate = true;
+
+    if (this.fireflies.visible) {
+      for (let i = 0; i < this.fireflyData.length; i++) {
+        const f = this.fireflyData[i];
+        const a = elapsed * f.speed + f.phase;
+        this.dummy.position.set(
+          f.center.x + Math.cos(a) * f.radius,
+          f.center.y + Math.sin(a * 1.45 + f.phase) * f.bobAmp,
+          f.center.z + Math.sin(a * 0.85) * f.radius
+        );
+        const blink = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(elapsed * 2.4 + f.phase * 2.1), 2.0);
+        this.dummy.scale.setScalar(blink);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.updateMatrix();
+        this.fireflies.setMatrixAt(i, this.dummy.matrix);
+      }
+      this.fireflies.instanceMatrix.needsUpdate = true;
+    }
 
     const pulse = 1.0 + Math.sin(elapsed * 3.0) * 0.08;
     for (const b of this.beacons) {

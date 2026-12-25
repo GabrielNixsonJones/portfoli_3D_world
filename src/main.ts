@@ -90,6 +90,16 @@ const hud = new HudAndModal(hudLayer, WORLD_MANIFEST.landmarks, {
   onToggleFreeCam: (enabled) => {
     world?.setFreeCamMode(enabled);
   },
+  onCycleQuality: () => {
+    if (!world) return;
+    const prof = world.cycleQuality();
+    hud.setQualityLabel(prof.label);
+  },
+  onSetQuality: (tier) => {
+    if (!world) return;
+    const prof = world.setQualityTier(tier);
+    hud.setQualityLabel(prof.label);
+  },
   onSetTimeOfDay: (hour) => {
     world?.setTimeOfDay(hour);
     portfolio.syncTheme(themeForHour(hour));
@@ -153,7 +163,12 @@ world = new WorldApp(canvas, {
     discovered.add(lm.id);
     hud.openModal(lm, discovered);
   },
+  onQualityChange: (profile) => {
+    hud.setQualityLabel(profile.label);
+  },
 });
+
+hud.setQualityLabel(world.getQualityProfile().label);
 
 const markers = new MarkersOverlay(markersLayer, WORLD_MANIFEST.landmarks, (lm) => {
   if (world?.getFreeCamInfo().active) {
@@ -177,8 +192,13 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-function uiLoop(): void {
+const UI_MIN_FRAME_MS = 1000 / 60 - 1.5;
+let lastUiFrameMs = 0;
+
+function uiLoop(nowMs = performance.now()): void {
   requestAnimationFrame(uiLoop);
+  if (lastUiFrameMs > 0 && nowMs - lastUiFrameMs < UI_MIN_FRAME_MS) return;
+  lastUiFrameMs = nowMs;
   if (!world) return;
   const preview = world.playerController?.getPreviewInfo();
   const freeCam = world.getFreeCamInfo();

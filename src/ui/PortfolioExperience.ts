@@ -1120,12 +1120,13 @@ export class PortfolioExperience {
     ctx.restore();
   }
 
-  private loop = (): void => {
+  private loop = (nowMs = performance.now()): void => {
     this.rafId = requestAnimationFrame(this.loop);
     if (!this.active) return;
 
-    const nowMs = performance.now();
-    const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastTime) * 0.001));
+    const elapsedMs = nowMs - this.lastTime;
+    if (elapsedMs < 1000 / 60 - 1.5) return;
+    const dt = Math.min(0.05, Math.max(0.001, elapsedMs * 0.001));
     this.lastTime = nowMs;
 
     const vh = window.innerHeight || 1;

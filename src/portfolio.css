@@ -1808,25 +1808,7 @@ body:not(.is-portfolio-mode) #markers-layer {
   font-size: 12px;
 }
 
-/* Return-to-Portfolio Pill inside the 3D World Top Bar */
-.hud-portfolio-btn {
-  border: 1px solid rgba(255, 236, 200, 0.24);
-  border-radius: 999px;
-  padding: 10px 14px;
-  background: rgba(190, 38, 38, 0.9);
-  color: #fff8f0;
-  font-family: var(--font-body);
-  font-size: 12.5px;
-  font-weight: 700;
-  cursor: pointer;
-  box-shadow: 0 10px 24px rgba(145, 22, 22, 0.32);
-  transition: transform 0.16s ease, filter 0.16s ease;
-}
-
-.hud-portfolio-btn:hover {
-  transform: translateY(-1px);
-  filter: brightness(1.08);
-}
+/* Return-to-Portfolio Pill styling is unified inside src/style.css */
 
 /* ==========================================================================
    LIGHT MODE (Sunlit Washi Parchment Glass — Synced with 3D World Day 12:30)
