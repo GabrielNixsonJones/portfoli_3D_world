@@ -144,7 +144,8 @@ export class PerformanceGovernor {
   private emaFrameMs = 16.6;
   private lowFpsSeconds = 0;
   private highFpsSeconds = 0;
-  private warmupSeconds = 3.5;
+  // Wait until after the opening sakura reveal finishes (~8s) before any auto step-down so the intro never shifts mid-reveal
+  private warmupSeconds = 8.5;
 
   private readonly onChange: (profile: QualityProfile, reason: string) => void;
 

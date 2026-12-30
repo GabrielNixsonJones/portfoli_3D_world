@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { LandmarkDef } from '../data/landmarks';
 import { PreviewInfo } from '../world/PlayerController';
 import { FreeCamInfo } from '../world/CameraRig';
-import { MapBounds, WORLD_MAP_BOUNDS } from '../world/WorldApp';
+import { MapBounds, WORLD_MAP_BOUNDS, type CharacterId } from '../world/WorldApp';
 import { QualityTier } from '../world/PerformanceGovernor';
 import { formatTimeOfDay, getTimePhaseLabel } from '../world/dayNightCycle';
 
@@ -26,6 +26,7 @@ export interface HudActions {
   onSetAnimPaused: (paused: boolean) => void;
   onSetAnimSpeed: (speed: number) => void;
   onScrubAnim: (ratio: number) => void;
+  onSetCharacter: (id: CharacterId) => Promise<boolean>;
 }
 
 export class HudAndModal {
@@ -217,7 +218,16 @@ export class HudAndModal {
         </div>
 
         <div class="popover-section">
-          <div class="popover-label-row"><span>Samurai</span></div>
+          <div class="popover-label-row"><label for="character-select">Character</label></div>
+          <select id="character-select" class="character-select" disabled>
+            <option value="original">Original Samurai</option>
+            <option value="mixamo">New Samurai</option>
+          </select>
+          <span id="character-status" class="character-status" role="status"></span>
+        </div>
+
+        <div class="popover-section">
+          <div class="popover-label-row"><span>Character Actions</span></div>
           <div class="studio-action-grid">
             <button class="studio-action-btn" id="btn-emote" type="button">Emote <span class="hud-kbd">F</span></button>
             <button class="studio-action-btn" id="btn-anim-dev" type="button">Anim Studio <span class="hud-kbd">P</span></button>
@@ -434,6 +444,11 @@ export class HudAndModal {
     const heading = this.animPanel.querySelector('#anim-dev-heading');
     if (heading) heading.textContent = `Animations (${clips.length})`;
     this.renderAnimList();
+  }
+
+  public enableCharacterSelection(): void {
+    const select = document.querySelector<HTMLSelectElement>('#character-select');
+    if (select) select.disabled = false;
   }
 
   public toggleAnimPanel(force?: boolean): void {
@@ -1083,6 +1098,29 @@ export class HudAndModal {
   }
 
   private bindUi(root: HTMLElement): void {
+    const characterSelect = root.querySelector<HTMLSelectElement>('#character-select')!;
+    const characterStatus = root.querySelector<HTMLElement>('#character-status')!;
+    let selectedCharacter: CharacterId = 'original';
+    characterSelect.addEventListener('change', async () => {
+      const next = characterSelect.value as CharacterId;
+      if (this.animPanelOpen) this.toggleAnimPanel(false);
+      characterSelect.disabled = true;
+      characterStatus.textContent = 'Loading character…';
+      try {
+        if (await this.actions.onSetCharacter(next)) {
+          selectedCharacter = next;
+          characterStatus.textContent = '';
+        } else {
+          characterSelect.value = selectedCharacter;
+          characterStatus.textContent = 'Could not load character. Please try again.';
+        }
+      } catch {
+        characterSelect.value = selectedCharacter;
+        characterStatus.textContent = 'Could not load character. Please try again.';
+      } finally {
+        characterSelect.disabled = false;
+      }
+    });
     const btnBackPortfolio = root.querySelector('#btn-back-portfolio');
     btnBackPortfolio?.addEventListener('click', () => {
       if (this.worldMapOpen) this.toggleWorldMap(false);

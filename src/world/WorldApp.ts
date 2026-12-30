@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { WORLD_MANIFEST, LandmarkDef } from '../data/landmarks';
@@ -27,6 +28,12 @@ export interface MapBounds {
   minZ: number;
   maxZ: number;
 }
+
+export type CharacterId = 'original' | 'mixamo';
+const CHARACTER_MODELS: Record<CharacterId, string> = {
+  original: './models/samurai.glb',
+  mixamo: './models/samurai_rigged.glb',
+};
 
 export const WORLD_MAP_BOUNDS: MapBounds = {
   minX: -118,
@@ -63,6 +70,10 @@ export class WorldApp {
   private readonly refractionSkipList: THREE.Object3D[] = [];
 
   private player: PlayerController | null = null;
+  private characterLoader: GLTFLoader | null = null;
+  private readonly characterModels = new Map<CharacterId, Promise<GLTF>>();
+  private activeCharacter: CharacterId = 'original';
+  private characterRequest = 0;
   private walkMeshes: THREE.Mesh[] = [];
   private activeLandmark: LandmarkDef | null = null;
   private inspectedLandmark: LandmarkDef | null = null;
@@ -191,6 +202,34 @@ export class WorldApp {
 
   public get playerController(): PlayerController | null {
     return this.player;
+  }
+
+  private loadCharacter(id: CharacterId): Promise<GLTF> {
+    const cached = this.characterModels.get(id);
+    if (cached) return cached;
+    if (!this.characterLoader) return Promise.reject(new Error('Character loader is unavailable'));
+    const pending = this.characterLoader.loadAsync(CHARACTER_MODELS[id]).catch((error: unknown) => {
+      this.characterModels.delete(id);
+      throw error;
+    });
+    this.characterModels.set(id, pending);
+    return pending;
+  }
+
+  public async setCharacter(id: CharacterId): Promise<boolean> {
+    if (!this.player) return false;
+    const request = ++this.characterRequest;
+    if (id === this.activeCharacter) return true;
+    try {
+      const model = await this.loadCharacter(id);
+      if (request !== this.characterRequest || !this.player) return false;
+      this.player.setCharacter(cloneSkeleton(model.scene), model.animations);
+      this.activeCharacter = id;
+      return true;
+    } catch (error) {
+      console.error('Could not load character', error);
+      return false;
+    }
   }
 
   public inspectLandmark(landmark: LandmarkDef): void {
@@ -425,6 +464,7 @@ export class WorldApp {
 
     const loader = new GLTFLoader();
     loader.setDRACOLoader(draco);
+    this.characterLoader = loader;
 
     this.callbacks.onProgress(0.15, 'Sculpting the Coastal Island...');
     const worldGltf = await loader.loadAsync('./models/island_world.glb');
@@ -566,10 +606,10 @@ export class WorldApp {
     );
 
     this.callbacks.onProgress(0.82, 'Awakening the Samurai...');
-    const samuraiGltf = await loader.loadAsync('./models/samurai.glb');
+    const samuraiGltf = await this.loadCharacter('original');
 
     this.player = new PlayerController(
-      samuraiGltf.scene,
+      cloneSkeleton(samuraiGltf.scene),
       samuraiGltf.animations,
       walkBvh,
       obsBvh,
@@ -747,7 +787,7 @@ export class WorldApp {
 
     this.ocean.update(elapsed);
     this.instancing.update(elapsed);
-    this.cinematicFinish.update(elapsed);
+    this.cinematicFinish.update(elapsed, dt);
 
     const activeFocus = this.player
       ? this.freeCamMode

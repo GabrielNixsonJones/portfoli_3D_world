@@ -65,7 +65,8 @@ export interface PreviewInfo {
 export class PlayerController {
   public readonly group = new THREE.Group();
   public readonly position = new THREE.Vector3();
-  private readonly mixer: THREE.AnimationMixer;
+  private mixer!: THREE.AnimationMixer;
+  private characterRoot: THREE.Object3D | null = null;
   private readonly actions = new Map<string, THREE.AnimationAction>();
   private readonly clipOrder: string[] = [];
   private currentAnim: string = 'Idle';
@@ -142,6 +143,44 @@ export class PlayerController {
     this.spawnYaw = spawnYaw;
     this.spawnPosition.set(spawnPos[0], spawnPos[1], spawnPos[2]);
 
+    this.position.set(spawnPos[0], spawnPos[2] !== undefined ? spawnPos[1] : 1.0, spawnPos[2]);
+    this.group.position.copy(this.position);
+    scene.add(this.group);
+
+    // Click-to-move ground ripple ring
+    const ringGeo = new THREE.RingGeometry(0.38, 0.54, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.0,
+    });
+    this.clickMarker = new THREE.Mesh(ringGeo, ringMat);
+    scene.add(this.clickMarker);
+
+    this.setCharacter(samuraiScene, animations);
+    this.snapToGround();
+    this.attachKeyboard();
+  }
+
+  public setCharacter(samuraiScene: THREE.Object3D, animations: THREE.AnimationClip[]): void {
+    if (this.characterRoot) {
+      this.mixer.stopAllAction();
+      this.mixer.uncacheRoot(this.characterRoot);
+      this.group.remove(this.characterRoot);
+    }
+    this.characterRoot = samuraiScene;
+    this.headBone = null;
+    this.spineBone = null;
+    this.eyeGlowMat = null;
+    this.eyeLight = null;
+    this.eyeFlareSprites.length = 0;
+    this.actions.clear();
+    this.clipOrder.length = 0;
+    this.previewMode = false;
+    this.currentAnim = 'Idle';
+    this.idleTimer = 0;
     let eyeMesh: THREE.Mesh | null = null;
     samuraiScene.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
@@ -173,24 +212,7 @@ export class PlayerController {
     });
 
     this.group.add(samuraiScene);
-    this.position.set(spawnPos[0], spawnPos[2] !== undefined ? spawnPos[1] : 1.0, spawnPos[2]);
-    this.group.position.copy(this.position);
-    scene.add(this.group);
-
-    this.attachCyanEyeGlowRig(eyeMesh);
-
-    // Click-to-move ground ripple ring
-    const ringGeo = new THREE.RingGeometry(0.38, 0.54, 28);
-    ringGeo.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: '#ffffff',
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.0,
-    });
-    this.clickMarker = new THREE.Mesh(ringGeo, ringMat);
-    scene.add(this.clickMarker);
-
+    if (eyeMesh) this.attachCyanEyeGlowRig(eyeMesh);
     this.mixer = new THREE.AnimationMixer(samuraiScene);
     const seenNames: string[] = [];
     for (const clip of animations) {
@@ -218,8 +240,6 @@ export class PlayerController {
     });
 
     this.transitionTo('Idle', 0.0);
-    this.snapToGround();
-    this.attachKeyboard();
   }
 
   public getClipNames(): string[] {

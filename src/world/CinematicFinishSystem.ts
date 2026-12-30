@@ -20,6 +20,7 @@ export class CinematicFinishSystem {
   private grHeight = 1;
   private godRayScale = 0.40;
   private godRaysEnabled = true;
+  private godRayFade = 1.0;
 
   private readonly quadScene = new THREE.Scene();
   private readonly quadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -81,8 +82,8 @@ export class CinematicFinishSystem {
 
           vec2 toLight = uLightScreen - vUv;
           float distToLight = length(toLight);
-          // Smooth radial spotlight cone around sun/moon so distant corners stay clean
-          float radialFalloff = exp(-distToLight * 1.45);
+          // Focused radial spotlight cone around sun/moon so the surrounding midnight sky stays rich & deep
+          float radialFalloff = exp(-distToLight * 2.35);
           if (radialFalloff < 0.015) {
             gl_FragColor = vec4(0.0);
             return;
@@ -151,13 +152,12 @@ export class CinematicFinishSystem {
                   + texture2D(tGodRay, vUv + vec2( t.x, -t.y)).r * 0.16
                   + texture2D(tGodRay, vUv + vec2(-t.x, -t.y)).r * 0.16;
 
-          // Subtle wide atmospheric Mie forward-scatter halo around sun/moon direction
+          // Subtle localized Mie scatter right around the sun/moon disc (NO gamma blow-out on AdditiveBlending!)
           float dSun = length(vUv - uLightScreen);
-          float mieHalo = exp(-dSun * 2.6) * uScatterStrength * 0.18;
+          float mieHalo = exp(-dSun * 4.2) * uScatterStrength * 0.075;
 
-          vec3 col = uRayColor * (r * 0.52 + mieHalo);
+          vec3 col = uRayColor * (r * 0.22 + mieHalo);
           gl_FragColor = vec4(col, 1.0);
-          #include <colorspace_fragment>
         }
       `,
     });
@@ -282,8 +282,8 @@ export class CinematicFinishSystem {
     } else {
       this.celestialWorldPos.copy(atmo.moonPos);
       this.celestialDir.copy(atmo.moonPos).normalize();
-      this.rayColor.set('#a8ccff').lerp(new THREE.Color('#ffe8c4'), 0.22);
-      this.celestialStrength = 0.68 * Math.max(atmo.moonOpacity, 0.35);
+      this.rayColor.set('#9ec6ff').lerp(new THREE.Color('#ffe8c4'), 0.18);
+      this.celestialStrength = 0.42 * Math.max(atmo.moonOpacity, 0.35);
     }
 
     this.additiveFinishMat.uniforms.uRayColor.value.copy(this.rayColor);
@@ -303,21 +303,23 @@ export class CinematicFinishSystem {
     this.shaftMat.uniforms.uOpacity.value = 0.048 + goldenBoost * 0.042 + atmo.nightFactor * 0.028;
   }
 
-  public update(elapsed: number): void {
+  public update(elapsed: number, dt = 0.016): void {
     this.rayMarchMat.uniforms.uTime.value = elapsed;
     this.shaftMat.uniforms.uTime.value = elapsed;
+    const targetFade = this.godRaysEnabled ? 1.0 : 0.0;
+    this.godRayFade += (targetFade - this.godRayFade) * (1.0 - Math.exp(-3.2 * Math.min(dt, 0.05)));
   }
 
   /**
-   * Render depth-occluded volumetric sun/moon god-rays and subtle filmic vignette directly onto
-   * the native MSAA framebuffer (zero extra scene geometry passes).
+   * Render depth-occluded volumetric sun/moon god-rays directly onto the native MSAA framebuffer
+   * (zero extra scene geometry passes, smoothly faded when toggling quality tiers).
    */
   public render(
     renderer: THREE.WebGLRenderer,
     camera: THREE.PerspectiveCamera,
     depthTexture: THREE.Texture | null
   ): void {
-    if (!this.godRaysEnabled || !depthTexture) return;
+    if (this.godRayFade <= 0.005 || !depthTexture) return;
     if (!this.godRayTarget) {
       this.resize(window.innerWidth, window.innerHeight);
     }
@@ -330,7 +332,8 @@ export class CinematicFinishSystem {
     this.tmpNdc.copy(this.celestialWorldPos).project(camera);
     const screenX = this.tmpNdc.x * 0.5 + 0.5;
     const screenY = this.tmpNdc.y * 0.5 + 0.5;
-    const activeStrength = angularVis * this.celestialStrength * (this.tmpNdc.z < 1.0 ? 1.0 : 0.0);
+    const activeStrength =
+      angularVis * this.celestialStrength * this.godRayFade * (this.tmpNdc.z < 1.0 ? 1.0 : 0.0);
     if (activeStrength <= 0.004) return;
 
     const prevTarget = renderer.getRenderTarget();

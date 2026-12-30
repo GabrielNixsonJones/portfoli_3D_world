@@ -131,6 +131,16 @@ const hud = new HudAndModal(hudLayer, WORLD_MANIFEST.landmarks, {
   onScrubAnim: (ratio) => {
     world?.playerController?.scrubPreview(ratio);
   },
+  onSetCharacter: async (id) => {
+    if (!world || !(await world.setCharacter(id))) return false;
+    const player = world.playerController;
+    if (player) {
+      hud.setAnimationClips(player.getClipNames().map((name) => ({
+        name, duration: player.getClipDuration(name),
+      })));
+    }
+    return true;
+  },
 });
 
 world = new WorldApp(canvas, {
@@ -139,6 +149,7 @@ world = new WorldApp(canvas, {
     portfolio.setWorldProgress(ratio, label);
   },
   onReady: (clipNames, mapSnapshot, mapBounds) => {
+    hud.enableCharacterSelection();
     const pc = world?.playerController;
     if (pc) {
       hud.setAnimationClips(
